@@ -10,3 +10,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# OMP agent workspace
+.omp/
