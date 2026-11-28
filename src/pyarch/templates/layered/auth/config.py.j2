@@ -1,7 +1,6 @@
 from pathlib import Path
 
-from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -12,24 +11,3 @@ class AuthJWTSettings(BaseModel):
     algorithm: str = "RS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
-
-
-class PaginationSettings(BaseModel):
-    default_limit: int = 50
-    max_limit: int = 100
-
-
-class Settings(BaseSettings):
-    database_url: str
-    auth_jwt: AuthJWTSettings = Field(default_factory=AuthJWTSettings)
-    pagination: PaginationSettings = PaginationSettings()
-
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        env_nested_delimiter="__",
-        extra="ignore",
-    )
-
-
-settings = Settings()  # type: ignore[call-arg]

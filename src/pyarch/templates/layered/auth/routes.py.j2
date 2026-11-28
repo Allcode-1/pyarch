@@ -3,11 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, status
 from sqlalchemy.orm import Session
 
-from app.auth import service as auth_service
-from app.auth.dependencies import get_current_active_user, require_admin
-from app.auth.schemas import RefreshToken, TokenPair, UserCreate, UserRead
-from app.db.session import get_db
-from app.models.user import User
+from {{ app_package }}.auth import service as auth_service
+from {{ app_package }}.auth.dependencies import get_current_active_user, require_admin
+from {{ app_package }}.auth.schemas import RefreshToken, TokenPair, UserCreate, UserRead
+from {{ app_package }}.db.session import get_db
+from {{ app_package }}.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 DbSession = Annotated[Session, Depends(get_db)]

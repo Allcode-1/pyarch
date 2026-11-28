@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# pyarch:settings-imports
+
 
 class PaginationSettings(BaseModel):
     default_limit: int = 50
@@ -10,6 +12,7 @@ class PaginationSettings(BaseModel):
 class Settings(BaseSettings):
     database_url: str
     pagination: PaginationSettings = PaginationSettings()
+    # pyarch:settings-fields
 
     model_config = SettingsConfigDict(
         env_file=".env",

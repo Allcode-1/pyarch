@@ -5,7 +5,7 @@ import bcrypt
 import jwt
 from jwt.exceptions import InvalidTokenError
 
-from app.core.config import settings
+from {{ app_package }}.core.config import settings
 
 
 def encode_jwt(
@@ -29,9 +29,7 @@ def encode_jwt(
 
     to_encode = payload.copy()
     now = datetime.now(UTC)
-    expire = now + (
-        expire_timedelta or timedelta(minutes=access_expire_minutes)
-    )
+    expire = now + (expire_timedelta or timedelta(minutes=access_expire_minutes))
 
     to_encode.update(exp=expire, iat=now)
     return jwt.encode(to_encode, key, algorithm=token_algorithm)

@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from app.auth import utils as auth_utils
-from app.core.config import settings
-from app.models.user import User
+from {{ app_package }}.auth import utils as auth_utils
+from {{ app_package }}.core.config import settings
+from {{ app_package }}.models.user import User
 
 
 def create_access_token(user: User) -> str:

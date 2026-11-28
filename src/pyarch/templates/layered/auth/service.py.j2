@@ -1,15 +1,16 @@
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from fastapi import HTTPException, status
 from jwt.exceptions import InvalidTokenError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.auth import utils as auth_utils
-from app.auth.schemas import TokenPair, UserCreate
-from app.auth.tokens import create_access_token, create_refresh_token
-from app.models.refresh_session import RefreshSession
-from app.models.user import User
+from {{ app_package }}.auth import utils as auth_utils
+from {{ app_package }}.auth.schemas import TokenPair, UserCreate
+from {{ app_package }}.auth.tokens import create_access_token, create_refresh_token
+from {{ app_package }}.models.refresh_session import RefreshSession
+from {{ app_package }}.models.user import User
 
 
 def invalid_token_error() -> HTTPException:
@@ -53,13 +54,18 @@ def get_refresh_session(
     return refresh_session
 
 
-def create_token_pair(user: User, db: Session) -> TokenPair:
+def create_token_pair(
+    user: User,
+    db: Session,
+    family_id: str | None = None,
+) -> TokenPair:
     access_token = create_access_token(user)
     refresh_token, refresh_jti, refresh_expires_at = create_refresh_token(user)
 
     refresh_session = RefreshSession(
         jti=refresh_jti,
         user_id=user.id,
+        family_id=family_id or str(uuid4()),
         expires_at=refresh_expires_at,
     )
 
@@ -145,6 +151,16 @@ def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
     refresh_session = get_refresh_session(db, token_payload["jti"], lock=True)
 
     if refresh_session.revoked_at is not None:
+        now = datetime.now(UTC)
+        db.execute(
+            update(RefreshSession)
+            .where(
+                RefreshSession.family_id == refresh_session.family_id,
+                RefreshSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        db.commit()
         raise invalid_token_error()
 
     expires_at = refresh_session.expires_at
@@ -170,4 +186,4 @@ def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
 
     refresh_session.revoked_at = now
 
-    return create_token_pair(user, db)
+    return create_token_pair(user, db, family_id=refresh_session.family_id)

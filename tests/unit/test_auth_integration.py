@@ -1,0 +1,172 @@
+import ast
+from pathlib import Path
+
+import pytest
+
+from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.generators.common.renderer import render_template
+from pyarch.generators.integration import auth
+
+LEGACY_CORE_CONFIG = """from pydantic import BaseModel
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class PaginationSettings(BaseModel):
+    default_limit: int = 50
+    max_limit: int = 100
+
+
+class Settings(BaseSettings):
+    database_url: str
+    pagination: PaginationSettings = PaginationSettings()
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_nested_delimiter="__",
+        extra="ignore",
+    )
+
+
+settings = Settings()  # type: ignore[call-arg]
+"""
+
+
+def test_auth_integration_registers_into_core_config_without_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = tmp_path / "app"
+    (app_path / "models").mkdir(parents=True)
+    (app_path / "models" / "__init__.py").write_text(
+        "# pyarch:model-imports\n\n__all__ = [\n    # pyarch:model-exports\n]\n",
+        encoding="utf-8",
+    )
+    (app_path / "api" / "v1").mkdir(parents=True)
+    (app_path / "api" / "v1" / "router.py").write_text(
+        "# pyarch:router-imports\n# pyarch:router-includes\n", encoding="utf-8"
+    )
+    (app_path / "core").mkdir()
+    core_config = app_path / "core" / "config.py"
+    core_config.write_text(LEGACY_CORE_CONFIG, encoding="utf-8")
+
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        auth,
+        "run_command",
+        lambda *command, cwd=None: commands.append(command),
+    )
+
+    created = auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE)
+    assert created
+
+    text = core_config.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert lines[2] == "from app.auth.config import AuthJWTSettings"
+    assert "    auth_jwt: AuthJWTSettings = AuthJWTSettings()" in lines
+    assert lines.index(
+        "    auth_jwt: AuthJWTSettings = AuthJWTSettings()"
+    ) < lines.index("settings = Settings()  # type: ignore[call-arg]")
+    ast.parse(text)
+
+    router_text = (app_path / "api" / "v1" / "router.py").read_text(encoding="utf-8")
+    assert "from app.auth.routes import router as auth_router" in router_text
+    assert "v1_router.include_router(auth_router)" in router_text
+    models_text = (app_path / "models" / "__init__.py").read_text(encoding="utf-8")
+    assert "from app.models.user import User" in models_text
+
+
+def test_auth_integration_rejects_missing_core_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = tmp_path / "app"
+    (app_path / "models").mkdir(parents=True)
+    (app_path / "models" / "__init__.py").write_text(
+        "# pyarch:model-imports\n# pyarch:model-exports\n", encoding="utf-8"
+    )
+    (app_path / "api" / "v1").mkdir(parents=True)
+    (app_path / "api" / "v1" / "router.py").write_text(
+        "# pyarch:router-imports\n# pyarch:router-includes\n", encoding="utf-8"
+    )
+
+    def fail_on_command(*command: str, cwd: Path | None = None) -> None:
+        raise AssertionError(f"Unexpected command: {command}")
+
+    monkeypatch.setattr(auth, "run_command", fail_on_command)
+
+    with pytest.raises(FileNotFoundError, match="core"):
+        auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE)
+
+
+def build_skeleton(project_dir: Path, paths: ProjectPaths) -> None:
+    app_path = project_dir / paths.application
+
+    models_dir = app_path / "models"
+    models_dir.mkdir(parents=True)
+    (models_dir / "__init__.py").write_text(
+        render_template("layered/models_init.py.j2"), encoding="utf-8"
+    )
+
+    router_dir = app_path / "api" / "v1"
+    router_dir.mkdir(parents=True)
+    (router_dir / "router.py").write_text(
+        render_template("layered/router.py.j2"), encoding="utf-8"
+    )
+
+    core_dir = app_path / "core"
+    core_dir.mkdir(parents=True)
+    (core_dir / "config.py").write_text(
+        render_template("layered/config.py.j2"), encoding="utf-8"
+    )
+
+    project_dir.joinpath(".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
+
+
+def test_auth_integration_uses_custom_project_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    build_skeleton(tmp_path, paths)
+
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        auth,
+        "run_command",
+        lambda *command, cwd=None: commands.append(command),
+    )
+
+    created = auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE, paths=paths)
+    assert created
+
+    python_files = sorted(
+        [
+            path
+            for path in tmp_path.rglob("*.py")
+            if ".venv" not in path.parts and "__pycache__" not in path.parts
+        ]
+    )
+    assert python_files
+
+    for file_path in python_files:
+        content = file_path.read_text(encoding="utf-8")
+        assert "from app." not in content, file_path
+        assert "import app." not in content, file_path
+
+    core_config = (tmp_path / "backend" / "core" / "config.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.auth.config import AuthJWTSettings" in core_config
+    assert "auth_jwt: AuthJWTSettings = AuthJWTSettings()" in core_config
+
+    main_router = (tmp_path / "backend" / "api" / "v1" / "router.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.auth.routes import router as auth_router" in main_router
+
+    models_init = (tmp_path / "backend" / "models" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.models.user import User" in models_init
+    assert "from backend.models.refresh_session import RefreshSession" in models_init
+
+    test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
+    assert "from checks.helpers import" in test_auth

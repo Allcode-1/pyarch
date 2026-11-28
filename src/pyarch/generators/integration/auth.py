@@ -3,22 +3,33 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
+    DEFAULT_PROJECT_PATHS,
     append_text_once,
     create_empty_dir,
     create_module_path,
-    insert_line_before_marker,
 )
 from pyarch.generators.common.gitignore import (
     AUTH_GITIGNORE_ENTRIES,
     ensure_gitignore_entries,
 )
 from pyarch.generators.common.renderer import create_file_from_template
+from pyarch.generators.common.source_edit import (
+    ROUTER_IMPORTS_MARKER,
+    ROUTER_INCLUDES_MARKER,
+    SETTINGS_CLASS_NAME,
+    SETTINGS_FIELDS_MARKER,
+    SETTINGS_IMPORTS_MARKER,
+    insert_class_body_line,
+    insert_import,
+    insert_statement,
+)
 from pyarch.generators.module.layered import ensure_layered_project, register_model
 
 AUTH_INTEGRATION_NAME = "auth"
+AUTH_SETTINGS_FIELD_LINE = "auth_jwt: AuthJWTSettings = AuthJWTSettings()"
 AUTH_ENV_MARKER = "# PyArch auth integration"
 AUTH_ENV_BLOCK = f"""
 {AUTH_ENV_MARKER}
@@ -40,17 +51,20 @@ AUTH_RUNTIME_DEPENDENCIES = (
 def create_auth_integration(
     project_dir: Path,
     database: DatabaseEngine | str,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> tuple[Path, ...]:
     database = DatabaseEngine(database)
 
-    app_path = project_dir / "app"
+    app_path = project_dir / paths.application
     auth_path = app_path / "auth"
     models_init = app_path / "models" / "__init__.py"
     main_router = app_path / "api" / "v1" / "router.py"
 
-    ensure_layered_project(models_init, main_router)
+    core_config = app_path / "core" / "config.py"
 
     auth_targets = (
+        ("layered/auth/config.py.j2", auth_path / "config.py"),
         ("layered/auth/dependencies.py.j2", auth_path / "dependencies.py"),
         ("layered/auth/routes.py.j2", auth_path / "routes.py"),
         ("layered/auth/schemas.py.j2", auth_path / "schemas.py"),
@@ -62,9 +76,17 @@ def create_auth_integration(
             "layered/auth/refresh_session_model.py.j2",
             app_path / "models" / "refresh_session.py",
         ),
-        ("layered/auth/test_helpers.py.j2", project_dir / "tests" / "helpers.py"),
-        ("layered/auth/test_auth.py.j2", project_dir / "tests" / "test_auth.py"),
+        ("layered/auth/test_helpers.py.j2", project_dir / paths.tests / "helpers.py"),
+        (
+            "layered/auth/test_auth.py.j2",
+            project_dir / paths.tests / "test_auth.py",
+        ),
     )
+
+    ensure_layered_project(models_init, main_router)
+    if not core_config.is_file():
+        raise FileNotFoundError(f"Required Layered file is missing: {core_config}")
+
     generated_targets = [path for _, path in auth_targets]
     generated_targets.extend(
         (
@@ -85,21 +107,31 @@ def create_auth_integration(
     created_files.append(auth_path / "__init__.py")
 
     created_files.extend(
-        create_file_from_template(template_name, output_path)
+        create_file_from_template(
+            template_name,
+            output_path,
+            app_package=paths.application,
+            tests_dir=paths.tests,
+        )
         for template_name, output_path in auth_targets
     )
     created_files.append(
-        create_file_from_template(
-            template_name="layered/auth/config.py.j2",
-            output_path=app_path / "core" / "config.py",
-        )
+        register_auth_settings(core_config, app_package=paths.application)
     )
     created_files.extend(create_auth_key_pair(project_dir / "certs"))
 
-    register_model(models_init, "user", "User")
-    register_model(models_init, "refresh_session", "RefreshSession")
-    register_auth_router(main_router)
-    created_files.append(append_auth_env_example(project_dir / ".env.example"))
+    register_model(models_init, "user", "User", app_package=paths.application)
+    register_model(
+        models_init,
+        "refresh_session",
+        "RefreshSession",
+        app_package=paths.application,
+    )
+    register_auth_router(main_router, app_package=paths.application)
+    created_files.append(append_auth_env(project_dir / ".env.example"))
+    env_path = project_dir / ".env"
+    if env_path.exists():
+        created_files.append(append_auth_env(env_path))
     created_files.append(
         ensure_gitignore_entries(project_dir, "auth", AUTH_GITIGNORE_ENTRIES)
     )
@@ -139,19 +171,34 @@ def create_auth_key_pair(certs_dir: Path) -> tuple[Path, Path]:
     return private_path, public_path
 
 
-def register_auth_router(main_router: Path) -> None:
-    insert_line_before_marker(
-        main_router,
-        "# pyarch:router-imports",
-        "from app.auth.routes import router as auth_router",
+def register_auth_settings(core_config: Path, *, app_package: str) -> Path:
+    insert_import(
+        core_config,
+        f"from {app_package}.auth.config import AuthJWTSettings",
+        marker=SETTINGS_IMPORTS_MARKER,
     )
-    insert_line_before_marker(
+    insert_class_body_line(
+        core_config,
+        AUTH_SETTINGS_FIELD_LINE,
+        class_name=SETTINGS_CLASS_NAME,
+        marker=SETTINGS_FIELDS_MARKER,
+    )
+    return core_config
+
+
+def register_auth_router(main_router: Path, *, app_package: str) -> None:
+    insert_import(
         main_router,
-        "# pyarch:router-includes",
-        "v1_router.include_router(auth_router)",
+        f"from {app_package}.auth.routes import router as auth_router",
+        marker=ROUTER_IMPORTS_MARKER,
+    )
+    insert_statement(
+        main_router,
+        ["v1_router.include_router(auth_router)"],
+        marker=ROUTER_INCLUDES_MARKER,
     )
 
 
-def append_auth_env_example(env_example: Path) -> Path:
-    append_text_once(env_example, AUTH_ENV_MARKER, AUTH_ENV_BLOCK)
-    return env_example
+def append_auth_env(env_file: Path) -> Path:
+    append_text_once(env_file, AUTH_ENV_MARKER, AUTH_ENV_BLOCK)
+    return env_file

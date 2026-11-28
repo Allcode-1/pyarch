@@ -32,6 +32,7 @@ def add_integration(
     certs_path = project_root / "certs"
     tracked_files = (
         auth_path / "__init__.py",
+        auth_path / "config.py",
         auth_path / "dependencies.py",
         auth_path / "routes.py",
         auth_path / "schemas.py",
@@ -48,6 +49,7 @@ def add_integration(
         app_path / "models" / "__init__.py",
         app_path / "api" / "v1" / "router.py",
         project_root / ".env.example",
+        project_root / ".env",
         project_root / ".gitignore",
         project_root / "pyproject.toml",
         project_root / "uv.lock",
@@ -58,6 +60,7 @@ def add_integration(
         created_files = create_auth_integration(
             project_root,
             manifest.database.engine,
+            paths=manifest.paths,
         )
         manifest.state.integrations.append(normalized_name)
         save_manifest(project_root, manifest)
