@@ -3,14 +3,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.db.session import get_db
-from app.dependencies.pagination import Pagination, get_pagination
-from app.schemas.{{ module_name }} import (
+from {{ app_package }}.db.session import get_db
+from {{ app_package }}.dependencies.pagination import Pagination, get_pagination
+from {{ app_package }}.schemas.{{ module_name }} import (
     {{ model_name }}Create,
     {{ model_name }}Read,
     {{ model_name }}Update,
 )
-from app.services.{{ module_name }} import {{ model_name }}Service
+from {{ app_package }}.services.{{ module_name }} import {{ model_name }}Service
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]

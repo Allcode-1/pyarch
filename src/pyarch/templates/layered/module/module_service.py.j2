@@ -1,9 +1,14 @@
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
-from app.models.{{ module_name }} import {{ model_name }}
-from app.repositories.{{ module_name }} import {{ model_name }}Repository
-from app.schemas.{{ module_name }} import {{ model_name }}Create, {{ model_name }}Update
+from {{ app_package }}.core.errors import AppError
+from {{ app_package }}.models.{{ module_name }} import {{ model_name }}
+from {{ app_package }}.repositories.{{ module_name }} import (
+    {{ model_name }}Repository,
+)
+from {{ app_package }}.schemas.{{ module_name }} import (
+    {{ model_name }}Create,
+    {{ model_name }}Update,
+)
 
 
 class {{ model_name }}Service:
@@ -48,7 +53,10 @@ class {{ model_name }}Service:
             raise AppError(404, "{{ model_name }} not found")
 
         updated_fields = payload.model_dump(exclude_unset=True)
-        {{ module_name }} = self.repository.update({{ module_name }}, updated_fields)
+        {{ module_name }} = self.repository.update(
+            {{ module_name }},
+            updated_fields,
+        )
 
         self.db.commit()
         self.db.refresh({{ module_name }})

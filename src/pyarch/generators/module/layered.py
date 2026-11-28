@@ -2,9 +2,18 @@ import keyword
 import re
 from pathlib import Path
 
-from pyarch.config.models import DatabaseEngine
-from pyarch.generators.common.filesystem import insert_line_before_marker
+from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.common.renderer import create_file_from_template
+from pyarch.generators.common.source_edit import (
+    MODEL_EXPORTS_MARKER,
+    MODEL_IMPORTS_MARKER,
+    ROUTER_IMPORTS_MARKER,
+    ROUTER_INCLUDES_MARKER,
+    insert_import,
+    insert_list_item,
+    insert_statement,
+)
 
 MODULE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 
@@ -15,6 +24,7 @@ def create_layered_module(
     database: DatabaseEngine | str = DatabaseEngine.POSTGRES,
     *,
     protected: bool = False,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> tuple[Path, ...]:
 
     database = DatabaseEngine(database)
@@ -23,7 +33,7 @@ def create_layered_module(
     model_name = to_pascal_case(module_name)
     resource_name = pluralize_identifier(module_name)
 
-    app_path = project_dir / "app"
+    app_path = project_dir / paths.application
     models_init = app_path / "models" / "__init__.py"
     main_router = app_path / "api" / "v1" / "router.py"
 
@@ -60,7 +70,7 @@ def create_layered_module(
                 if protected
                 else "layered/module/module_test.py.j2"
             ),
-            project_dir / "tests" / f"test_{module_name}.py",
+            project_dir / paths.tests / f"test_{module_name}.py",
         ),
     )
     existing_targets = [path for _, path in targets if path.exists()]
@@ -69,6 +79,8 @@ def create_layered_module(
         raise FileExistsError(f"Module files already exist: {existing}")
 
     context = {
+        "app_package": paths.application,
+        "tests_dir": paths.tests,
         "module_name": module_name,
         "model_name": model_name,
         "resource_name": resource_name,
@@ -81,8 +93,13 @@ def create_layered_module(
         for template_name, output_path in targets
     )
 
-    register_model(models_init, module_name, model_name)
-    register_router(main_router, module_name, resource_name)
+    register_model(models_init, module_name, model_name, app_package=paths.application)
+    register_router(
+        main_router,
+        module_name,
+        resource_name,
+        app_package=paths.application,
+    )
     return created_files
 
 
@@ -119,49 +136,51 @@ def pluralize_identifier(module_name: str) -> str:
 
 
 def ensure_layered_project(models_init: Path, main_router: Path) -> None:
-    required_markers = (
-        (models_init, "# pyarch:model-imports"),
-        (models_init, "# pyarch:model-exports"),
-        (main_router, "# pyarch:router-imports"),
-        (main_router, "# pyarch:router-includes"),
-    )
-
-    for file_path, marker in required_markers:
+    for file_path in (models_init, main_router):
         if not file_path.is_file():
             raise FileNotFoundError(f"Required Layered file is missing: {file_path}")
-
-        if marker not in file_path.read_text(encoding="utf-8"):
-            raise ValueError(f"Marker {marker!r} was not found in {file_path}")
 
 
 def register_model(
     models_init: Path,
     module_name: str,
     model_name: str,
+    *,
+    app_package: str = "app",
 ) -> None:
-    insert_line_before_marker(
+    insert_import(
         models_init,
-        "# pyarch:model-imports",
-        f"from app.models.{module_name} import {model_name}",
+        f"from {app_package}.models.{module_name} import {model_name}",
+        marker=MODEL_IMPORTS_MARKER,
     )
-    insert_line_before_marker(
+    insert_list_item(
         models_init,
-        "    # pyarch:model-exports",
-        f'    "{model_name}",',
+        f'"{model_name}",',
+        variable="__all__",
+        marker=MODEL_EXPORTS_MARKER,
     )
 
 
-def register_router(main_router: Path, module_name: str, resource_name: str) -> None:
-    insert_line_before_marker(
+def register_router(
+    main_router: Path,
+    module_name: str,
+    resource_name: str,
+    *,
+    app_package: str = "app",
+) -> None:
+    insert_import(
         main_router,
-        "# pyarch:router-imports",
-        f"from app.api.v1 import {module_name}",
+        f"from {app_package}.api.v1 import {module_name}",
+        marker=ROUTER_IMPORTS_MARKER,
     )
-    insert_line_before_marker(
+    insert_statement(
         main_router,
-        "# pyarch:router-includes",
         (
-            f"v1_router.include_router({module_name}.router, "
-            f'prefix="/{resource_name}", tags=["{resource_name}"])'
+            "v1_router.include_router(",
+            f"    {module_name}.router,",
+            f'    prefix="/{resource_name}",',
+            f'    tags=["{resource_name}"],',
+            ")",
         ),
+        marker=ROUTER_INCLUDES_MARKER,
     )

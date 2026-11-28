@@ -1,6 +1,11 @@
+import ast
+from pathlib import Path
+
 import pytest
 
+from pyarch.config.models import ProjectPaths
 from pyarch.generators.module.layered import (
+    create_layered_module,
     normalize_module_name,
     pluralize_identifier,
     to_pascal_case,
@@ -41,3 +46,118 @@ def test_module_name_derivations(
 ) -> None:
     assert to_pascal_case(module_name) == expected_model
     assert pluralize_identifier(module_name) == expected_resource
+
+
+def _make_layered_skeleton(project_dir: Path, paths: ProjectPaths) -> tuple[Path, Path]:
+    app_dir = project_dir / paths.application
+    models_init = app_dir / "models" / "__init__.py"
+    models_init.parent.mkdir(parents=True, exist_ok=True)
+    models_init.write_text(
+        "# pyarch:model-imports\n__all__ = [\n    # pyarch:model-exports\n]\n",
+        encoding="utf-8",
+    )
+    main_router = app_dir / "api" / "v1" / "router.py"
+    main_router.parent.mkdir(parents=True, exist_ok=True)
+    main_router.write_text(
+        "from fastapi import APIRouter\n"
+        "\n"
+        "# pyarch:router-imports\n"
+        "\n"
+        'v1_router = APIRouter(prefix="/api/v1")\n'
+        "\n"
+        "# pyarch:router-includes\n",
+        encoding="utf-8",
+    )
+    return models_init, main_router
+
+
+def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    models_init, main_router = _make_layered_skeleton(tmp_path, paths)
+    models_init.write_text(
+        'from backend.models.user import User\n\n__all__ = ["User"]\n',
+        encoding="utf-8",
+    )
+    main_router.write_text(
+        'from fastapi import APIRouter\n\nv1_router = APIRouter(prefix="/api/v1")\n',
+        encoding="utf-8",
+    )
+
+    create_layered_module(tmp_path, "inventory_item", "sqlite", paths=paths)
+
+    models_text = models_init.read_text(encoding="utf-8")
+    assert models_text == (
+        "from backend.models.user import User\n"
+        "from backend.models.inventory_item import InventoryItem\n"
+        "\n"
+        "__all__ = [\n"
+        '    "User",\n'
+        '    "InventoryItem",\n'
+        "]\n"
+    )
+
+    router_text = main_router.read_text(encoding="utf-8")
+    assert router_text == (
+        "from fastapi import APIRouter\n"
+        "from backend.api.v1 import inventory_item\n"
+        "\n"
+        'v1_router = APIRouter(prefix="/api/v1")\n'
+        "\n"
+        "v1_router.include_router(\n"
+        "    inventory_item.router,\n"
+        '    prefix="/inventory_items",\n'
+        '    tags=["inventory_items"],\n'
+        ")\n"
+    )
+    ast.parse(router_text)
+
+
+def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    models_init, main_router = _make_layered_skeleton(tmp_path, paths)
+
+    created = create_layered_module(
+        tmp_path,
+        "inventory_item",
+        "sqlite",
+        paths=paths,
+    )
+
+    app_dir = tmp_path / "backend"
+    expected = (
+        app_dir / "models" / "inventory_item.py",
+        app_dir / "schemas" / "inventory_item.py",
+        app_dir / "repositories" / "inventory_item.py",
+        app_dir / "services" / "inventory_item.py",
+        app_dir / "api" / "v1" / "inventory_item.py",
+        tmp_path / "checks" / "test_inventory_item.py",
+    )
+    assert created == expected
+    assert all(path.is_file() for path in expected)
+    assert not (tmp_path / "app").exists()
+    assert not (tmp_path / "tests").exists()
+
+    touched = (*expected, models_init, main_router)
+    for path in touched:
+        content = path.read_text(encoding="utf-8")
+        assert "from app." not in content, path
+
+    models_text = models_init.read_text(encoding="utf-8")
+    assert "from backend.models.inventory_item import InventoryItem" in models_text
+    assert '"InventoryItem",' in models_text
+
+    router_text = main_router.read_text(encoding="utf-8")
+    assert "from backend.api.v1 import inventory_item" in router_text
+    assert (
+        "v1_router.include_router(\n"
+        "    inventory_item.router,\n"
+        '    prefix="/inventory_items",\n'
+        '    tags=["inventory_items"],\n'
+        ")\n" in router_text
+    )
+
+    service_text = (app_dir / "services" / "inventory_item.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.core.errors import AppError" in service_text
+    assert "from backend.repositories.inventory_item import (" in service_text

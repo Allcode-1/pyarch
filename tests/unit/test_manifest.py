@@ -1,12 +1,15 @@
 from pathlib import Path
 
+import pytest
+
 from pyarch.config.manifest import (
+    ManifestError,
     create_manifest,
     find_project_root,
     load_manifest,
     save_manifest,
 )
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import ComposeServices, DatabaseEngine, ProjectPaths
 
 
 def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
@@ -27,3 +30,124 @@ def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
     assert loaded_manifest.database.engine is DatabaseEngine.SQLITE
     assert loaded_manifest.state.modules == ["tasks"]
     assert loaded_manifest.state.integrations == ["auth"]
+    assert loaded_manifest.paths == ProjectPaths()
+
+
+def test_manifest_custom_paths_round_trip(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    paths = ProjectPaths(
+        application="backend",
+        tests="checks",
+        migrations="db/migrations",
+    )
+    create_manifest(project_dir, "project", DatabaseEngine.POSTGRES, paths)
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert loaded_manifest.paths == paths
+
+
+def test_manifest_without_migrations_round_trip(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    paths = ProjectPaths(migrations=None)
+    create_manifest(project_dir, "project", DatabaseEngine.SQLITE, paths)
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert loaded_manifest.paths == paths
+    assert "migrations" not in (project_dir / "pyarch.toml").read_text(encoding="utf-8")
+
+
+def test_manifest_without_compose_table_keeps_defaults(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    create_manifest(project_dir, "project", DatabaseEngine.POSTGRES)
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert loaded_manifest.compose == ComposeServices()
+    assert "[compose]" not in (project_dir / "pyarch.toml").read_text(encoding="utf-8")
+
+
+def test_manifest_compose_overrides_round_trip(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    manifest = create_manifest(project_dir, "project", DatabaseEngine.POSTGRES)
+    manifest.compose = ComposeServices(api="backend", db="postgres_db")
+    save_manifest(project_dir, manifest)
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert loaded_manifest.compose == ComposeServices(api="backend", db="postgres_db")
+
+
+def test_manifest_partial_compose_overrides_round_trip(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    manifest = create_manifest(project_dir, "project", DatabaseEngine.POSTGRES)
+    manifest.compose = ComposeServices(db="postgres_db")
+    save_manifest(project_dir, manifest)
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert loaded_manifest.compose == ComposeServices(api=None, db="postgres_db")
+    manifest_text = (project_dir / "pyarch.toml").read_text(encoding="utf-8")
+    assert "api_service" not in manifest_text
+
+
+def test_load_manifest_rejects_non_table_compose(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    create_manifest(project_dir, "project", DatabaseEngine.POSTGRES)
+    manifest_path = project_dir / "pyarch.toml"
+    manifest_text = manifest_path.read_text(encoding="utf-8")
+    manifest_path.write_text(
+        manifest_text.replace("[project]", 'compose = "api"\n\n[project]', 1),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestError, match="'compose' must be a TOML table"):
+        load_manifest(project_dir)
+
+
+@pytest.mark.parametrize(
+    "application",
+    ["my-app", "class", "a/b", "2fast", ""],
+)
+def test_project_paths_rejects_invalid_application(application: str) -> None:
+    with pytest.raises(ValueError, match="Application package"):
+        ProjectPaths(application=application)
+
+
+@pytest.mark.parametrize(
+    "tests",
+    ["../x", "my-tests", "def", "a/b"],
+)
+def test_project_paths_rejects_invalid_tests(tests: str) -> None:
+    with pytest.raises(ValueError, match="Tests directory"):
+        ProjectPaths(tests=tests)
+
+
+@pytest.mark.parametrize(
+    "migrations",
+    ["../x", "/etc/alembic", "C:/alembic", "src\\migrations", ""],
+)
+def test_project_paths_rejects_invalid_migrations(migrations: str) -> None:
+    with pytest.raises(ValueError, match="Migrations directory"):
+        ProjectPaths(migrations=migrations)
+
+
+def test_load_manifest_rejects_invalid_paths(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    create_manifest(project_dir, "project", DatabaseEngine.SQLITE)
+    manifest_text = (project_dir / "pyarch.toml").read_text(encoding="utf-8")
+    (project_dir / "pyarch.toml").write_text(
+        manifest_text.replace('application = "app"', 'application = "my-app"'),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestError, match="Application package"):
+        load_manifest(project_dir)

@@ -52,6 +52,7 @@ def create_module(
             normalized_name,
             manifest.database.engine,
             protected=protected,
+            paths=manifest.paths,
         )
         manifest.state.modules.append(normalized_name)
         save_manifest(project_root, manifest)

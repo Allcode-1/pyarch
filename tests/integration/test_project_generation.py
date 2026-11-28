@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 import pyarch.services.create_project as create_project_service
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 
 
 def test_create_project_removes_staging_directory_after_failure(
@@ -14,11 +14,13 @@ def test_create_project_removes_staging_directory_after_failure(
         project_dir: Path,
         project_name: str,
         database: DatabaseEngine,
+        *,
+        paths: ProjectPaths,
     ) -> Path:
         project_dir.mkdir()
         return project_dir
 
-    def fail_to_create_layered_project(*_args: object) -> None:
+    def fail_to_create_layered_project(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("dependency installation failed")
 
     monkeypatch.chdir(tmp_path)
@@ -44,20 +46,29 @@ def test_create_project_publishes_completed_staging_directory(
         project_dir: Path,
         project_name: str,
         database: DatabaseEngine,
+        *,
+        paths: ProjectPaths,
     ) -> Path:
         project_dir.mkdir()
         return project_dir
 
-    def create_layered_project(project_dir: Path, _database: DatabaseEngine) -> None:
-        (project_dir / "app").mkdir()
-        (project_dir / "app" / "main.py").touch()
-        (project_dir / "alembic").mkdir()
-        (project_dir / "alembic" / "env.py").touch()
+    def create_layered_project(
+        project_dir: Path,
+        _database: DatabaseEngine,
+        *,
+        paths: ProjectPaths,
+    ) -> None:
+        (project_dir / paths.application).mkdir()
+        (project_dir / paths.application / "main.py").touch()
+        (project_dir / paths.migrations).mkdir()
+        (project_dir / paths.migrations / "env.py").touch()
 
     def create_readme_file(
         project_dir: Path,
         _project_name: str,
         _database: str,
+        *,
+        paths: ProjectPaths,
     ) -> None:
         (project_dir / "README.md").touch()
 
@@ -65,7 +76,9 @@ def test_create_project_publishes_completed_staging_directory(
         project_dir: Path,
         _project_name: str,
         _database: DatabaseEngine,
+        paths: ProjectPaths,
     ) -> None:
+        assert paths.application == "app"
         (project_dir / "pyarch.toml").touch()
 
     monkeypatch.chdir(tmp_path)
@@ -95,3 +108,96 @@ def test_create_project_publishes_completed_staging_directory(
     assert (project_dir / "app" / "main.py").is_file()
     assert (project_dir / "alembic" / "env.py").is_file()
     assert not list(tmp_path.glob(".demo.pyarch-*"))
+
+
+def test_create_project_rejects_invalid_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="valid Python identifier"):
+        create_project_service.create_project(
+            "demo",
+            DatabaseEngine.SQLITE,
+            paths=ProjectPaths(application="my-app"),
+        )
+
+    assert not (tmp_path / "demo").exists()
+    assert not list(tmp_path.glob(".demo.pyarch-*"))
+
+
+def test_create_project_threads_custom_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = ProjectPaths(
+        application="backend",
+        tests="checks",
+        migrations="db/migrations",
+    )
+    seen: list[ProjectPaths] = []
+
+    def create_base_dir(
+        project_dir: Path,
+        project_name: str,
+        database: DatabaseEngine,
+        *,
+        paths: ProjectPaths,
+    ) -> Path:
+        seen.append(paths)
+        project_dir.mkdir()
+        return project_dir
+
+    def create_layered_project(
+        project_dir: Path,
+        _database: DatabaseEngine,
+        *,
+        paths: ProjectPaths,
+    ) -> None:
+        seen.append(paths)
+
+    def create_readme_file(
+        project_dir: Path,
+        _project_name: str,
+        _database: str,
+        *,
+        paths: ProjectPaths,
+    ) -> None:
+        seen.append(paths)
+        (project_dir / "README.md").touch()
+
+    def create_manifest(
+        project_dir: Path,
+        _project_name: str,
+        _database: DatabaseEngine,
+        paths: ProjectPaths,
+    ) -> None:
+        seen.append(paths)
+        (project_dir / "pyarch.toml").touch()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(create_project_service, "create_base_dir", create_base_dir)
+    monkeypatch.setattr(
+        create_project_service,
+        "create_layered_project",
+        create_layered_project,
+    )
+    monkeypatch.setattr(
+        create_project_service,
+        "create_readme_file",
+        create_readme_file,
+    )
+    monkeypatch.setattr(create_project_service, "create_manifest", create_manifest)
+    monkeypatch.setattr(
+        create_project_service, "run_command", lambda *_args, **_kwargs: None
+    )
+
+    project_dir = create_project_service.create_project(
+        "demo",
+        DatabaseEngine.SQLITE,
+        paths=paths,
+    )
+
+    assert project_dir == tmp_path / "demo"
+    assert seen == [paths, paths, paths, paths]

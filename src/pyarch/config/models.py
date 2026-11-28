@@ -1,5 +1,7 @@
+import keyword
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import PurePosixPath, PureWindowsPath
 
 
 class Architecture(StrEnum):
@@ -28,10 +30,50 @@ class DatabaseSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class ComposeServices:
+    api: str | None = None
+    db: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectPaths:
     application: str = "app"
     tests: str = "tests"
     migrations: str | None = "alembic"
+
+    def __post_init__(self) -> None:
+        validate_project_paths(self)
+
+
+def validate_project_paths(paths: ProjectPaths) -> None:
+    """Reject project paths that cannot be rendered into generated code safely."""
+
+    _validate_package("Application package", paths.application)
+    _validate_package("Tests directory", paths.tests)
+    if paths.migrations is not None:
+        _validate_relative_dir("Migrations directory", paths.migrations)
+
+
+def _validate_package(name: str, value: str) -> None:
+    if not value.isidentifier():
+        raise ValueError(f"{name} must be a valid Python identifier: {value!r}")
+    if keyword.iskeyword(value):
+        raise ValueError(f"{name} cannot be a Python keyword: {value!r}")
+
+
+def _validate_relative_dir(name: str, value: str) -> None:
+    if not value:
+        raise ValueError(f"{name} must be a non-empty relative path")
+    if "\\" in value:
+        raise ValueError(f"{name} must be a POSIX path without backslashes: {value!r}")
+    if (
+        value.startswith("/")
+        or PurePosixPath(value).is_absolute()
+        or PureWindowsPath(value).is_absolute()
+    ):
+        raise ValueError(f"{name} must be a relative path: {value!r}")
+    if any(segment == ".." for segment in value.split("/")):
+        raise ValueError(f"{name} must not contain '..' segments: {value!r}")
 
 
 @dataclass(slots=True)
@@ -47,4 +89,5 @@ class ProjectManifest:
     project: ProjectSettings
     database: DatabaseSettings
     paths: ProjectPaths = field(default_factory=ProjectPaths)
+    compose: ComposeServices = field(default_factory=ComposeServices)
     state: ProjectState = field(default_factory=ProjectState)

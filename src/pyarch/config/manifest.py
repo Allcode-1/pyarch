@@ -6,6 +6,7 @@ from tomlkit import document, dumps, load, table
 from pyarch import __version__
 from pyarch.config.models import (
     Architecture,
+    ComposeServices,
     DatabaseAccess,
     DatabaseEngine,
     DatabaseSettings,
@@ -14,6 +15,7 @@ from pyarch.config.models import (
     ProjectSettings,
     ProjectState,
 )
+from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 
 MANIFEST_NAME = "pyarch.toml"
 SCHEMA_VERSION = 1
@@ -32,13 +34,14 @@ def create_manifest(
     project_dir: Path,
     project_name: str,
     database: DatabaseEngine,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> ProjectManifest:
     manifest = ProjectManifest(
         schema_version=SCHEMA_VERSION,
         pyarch_version=__version__,
         project=ProjectSettings(name=project_name),
         database=DatabaseSettings(engine=database),
-        paths=ProjectPaths(),
+        paths=paths,
     )
     save_manifest(project_dir, manifest)
     return manifest
@@ -102,6 +105,7 @@ def load_manifest(project_dir: Path) -> ProjectManifest:
                     else None
                 ),
             ),
+            compose=optional_compose_services(raw),
             state=ProjectState(
                 modules=require_string_list(state_data, "modules"),
                 integrations=require_string_list(state_data, "integrations"),
@@ -139,6 +143,14 @@ def save_manifest(project_dir: Path, manifest: ProjectManifest) -> Path:
         paths.add("migrations", manifest.paths.migrations)
     doc.add("paths", paths)
 
+    if manifest.compose.api is not None or manifest.compose.db is not None:
+        compose = table()
+        if manifest.compose.api is not None:
+            compose.add("api_service", manifest.compose.api)
+        if manifest.compose.db is not None:
+            compose.add("db_service", manifest.compose.db)
+        doc.add("compose", compose)
+
     state = table()
     state.add("modules", manifest.state.modules)
     state.add("integrations", manifest.state.integrations)
@@ -155,6 +167,20 @@ def require_table(raw: dict[str, Any], key: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ManifestError(f"{key!r} must be a TOML table")
     return value
+
+
+def optional_compose_services(raw: dict[str, Any]) -> ComposeServices:
+    value = raw.get("compose")
+    if value is None:
+        return ComposeServices()
+    if not isinstance(value, dict):
+        raise ManifestError("'compose' must be a TOML table")
+    api = value.get("api_service")
+    db = value.get("db_service")
+    return ComposeServices(
+        api=str(api) if api is not None else None,
+        db=str(db) if db is not None else None,
+    )
 
 
 def require_string_list(data: dict[str, Any], key: str) -> list[str]:
