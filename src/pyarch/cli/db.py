@@ -37,11 +37,12 @@ def upgrade_database_command(
     )
     if not schema_changed:
         console.print(
-            "[yellow]No schema changes detected; Compose was restarted without a migration.[/yellow]"
+            "[yellow]No schema changes detected; the API service was restarted "
+            "without a migration.[/yellow]"
         )
         return
 
     console.print(
-        f"[green]Database upgraded and Compose restarted[/green] in "
+        f"[green]Database upgraded and API service restarted[/green] in "
         f"[bold]{project_root}[/bold]"
     )

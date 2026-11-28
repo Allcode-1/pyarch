@@ -36,7 +36,7 @@ def test_db_upgrade_prompts_for_message(
 
     assert result.exit_code == 0
     assert received == ["add priority"]
-    assert "Compose restarted" in result.stdout
+    assert "API service restarted" in result.stdout
 
 
 def test_db_upgrade_accepts_message_option(

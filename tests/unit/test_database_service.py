@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 
@@ -6,6 +7,11 @@ import pytest
 from pyarch.config.manifest import create_manifest
 from pyarch.config.models import DatabaseEngine
 from pyarch.services import database
+
+DEFAULT_SERVICES = {
+    "api": {"build": {"context": "."}},
+    "db": {"image": "postgres:17-alpine"},
+}
 
 
 def create_database_project(tmp_path: Path) -> Path:
@@ -20,12 +26,24 @@ def create_database_project(tmp_path: Path) -> Path:
     return project_root
 
 
+def stub_compose_services(
+    monkeypatch: pytest.MonkeyPatch,
+    services: dict[str, object] | None = None,
+) -> None:
+    monkeypatch.setattr(
+        database,
+        "compose_service_map",
+        lambda _root: DEFAULT_SERVICES if services is None else services,
+    )
+
+
 def test_initialize_database_starts_only_db_and_creates_initial_revision(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
         database,
@@ -54,6 +72,7 @@ def test_upgrade_restarts_compose_without_creating_empty_revision(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
         database,
@@ -67,9 +86,9 @@ def test_upgrade_restarts_compose_without_creating_empty_revision(
         False,
     )
     assert calls == [
-        ("docker", "compose", "down"),
+        ("docker", "compose", "stop", "api"),
         ("docker", "compose", "up", "-d", "--wait", "db"),
-        ("docker", "compose", "up", "-d", "--build"),
+        ("docker", "compose", "up", "-d", "--build", "--wait", "api"),
     ]
 
 
@@ -79,6 +98,7 @@ def test_upgrade_restarts_compose_only_after_schema_change(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
         database,
@@ -92,7 +112,7 @@ def test_upgrade_restarts_compose_only_after_schema_change(
         True,
     )
     assert calls == [
-        ("docker", "compose", "down"),
+        ("docker", "compose", "stop", "api"),
         ("docker", "compose", "up", "-d", "--wait", "db"),
         (
             "uv",
@@ -104,8 +124,183 @@ def test_upgrade_restarts_compose_only_after_schema_change(
             "add task priority",
         ),
         ("uv", "run", "alembic", "upgrade", "head"),
-        ("docker", "compose", "up", "-d", "--build"),
+        ("docker", "compose", "up", "-d", "--build", "--wait", "api"),
     ]
+
+
+def test_initialize_database_detects_renamed_services(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    stub_compose_services(
+        monkeypatch,
+        {
+            "backend": {"build": {"context": "."}},
+            "postgres_db": {"image": "postgres:17"},
+        },
+    )
+
+    monkeypatch.setattr(
+        database,
+        "run_command",
+        lambda *command, cwd: calls.append(command),
+    )
+
+    database.initialize_database(project_root)
+
+    assert calls[0] == ("docker", "compose", "up", "-d", "--wait", "postgres_db")
+
+
+def test_upgrade_database_detects_registry_prefixed_postgres_image(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    stub_compose_services(
+        monkeypatch,
+        {
+            "api": {"build": {"context": "."}},
+            "db": {"image": "docker.io/library/postgres:17-alpine"},
+        },
+    )
+
+    monkeypatch.setattr(
+        database,
+        "run_command",
+        lambda *command, cwd: calls.append(command),
+    )
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: False)
+
+    database.upgrade_database("add task priority", project_root)
+
+    assert calls == [
+        ("docker", "compose", "stop", "api"),
+        ("docker", "compose", "up", "-d", "--wait", "db"),
+        ("docker", "compose", "up", "-d", "--build", "--wait", "api"),
+    ]
+
+
+def test_compose_service_map_parses_docker_compose_config_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    services = {"backend": {"build": {"context": "."}}}
+    result = subprocess.CompletedProcess(
+        args=("docker", "compose", "config", "--format", "json"),
+        returncode=0,
+        stdout=json.dumps({"name": "demo", "services": services}),
+        stderr="",
+    )
+    monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
+
+    assert database.compose_service_map(tmp_path) == services
+
+
+def test_compose_service_map_reports_docker_compose_config_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = subprocess.CompletedProcess(
+        args=("docker", "compose", "config", "--format", "json"),
+        returncode=15,
+        stdout="",
+        stderr="no configuration file provided: not found",
+    )
+    monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
+
+    with pytest.raises(ValueError, match="no configuration file provided"):
+        database.compose_service_map(tmp_path)
+
+
+def test_manifest_compose_override_wins_over_detection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    manifest_path = project_root / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8")
+        + '[compose]\napi_service = "worker"\ndb_service = "db"\n',
+        encoding="utf-8",
+    )
+    calls: list[tuple[str, ...]] = []
+    stub_compose_services(
+        monkeypatch,
+        {
+            "api": {"build": {"context": "."}},
+            "worker": {"build": {"context": "./worker"}},
+            "db": {"image": "postgres:17"},
+        },
+    )
+
+    monkeypatch.setattr(
+        database,
+        "run_command",
+        lambda *command, cwd: calls.append(command),
+    )
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: False)
+
+    database.upgrade_database("add task priority", project_root)
+
+    assert calls == [
+        ("docker", "compose", "stop", "worker"),
+        ("docker", "compose", "up", "-d", "--wait", "db"),
+        ("docker", "compose", "up", "-d", "--build", "--wait", "worker"),
+    ]
+
+
+def test_ambiguous_services_require_compose_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    stub_compose_services(
+        monkeypatch,
+        {
+            "api": {"build": {"context": "."}},
+            "db": {"image": "postgres:17"},
+            "replica": {"image": "postgres:17"},
+        },
+    )
+
+    with pytest.raises(ValueError, match=r'\[compose\] db_service = "<name>"'):
+        database.resolve_compose_services(project_root)
+    with pytest.raises(ValueError, match="replica"):
+        database.resolve_compose_services(project_root)
+
+
+def test_missing_services_require_compose_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    stub_compose_services(monkeypatch, {"cache": {"image": "redis:7"}})
+
+    with pytest.raises(ValueError, match=r'\[compose\] api_service = "<name>"'):
+        database.resolve_compose_services(project_root)
+
+
+def test_unknown_compose_override_lists_available_services(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    manifest_path = project_root / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8")
+        + '[compose]\napi_service = "webapp"\n',
+        encoding="utf-8",
+    )
+    stub_compose_services(
+        monkeypatch,
+        {"api": {"build": {"context": "."}}, "db": {"image": "postgres:17"}},
+    )
+
+    with pytest.raises(ValueError, match="webapp.*available services: api, db"):
+        database.resolve_compose_services(project_root)
 
 
 def test_schema_changes_pending_uses_alembic_marker_not_windows_exit_code(
@@ -153,6 +348,29 @@ def test_database_commands_reject_sqlite_project(tmp_path: Path) -> None:
     create_manifest(project_root, "demo", DatabaseEngine.SQLITE)
 
     with pytest.raises(NotImplementedError, match="PostgreSQL"):
+        database.validate_database_project(project_root)
+
+
+def test_validate_database_project_returns_migrations_path(tmp_path: Path) -> None:
+    project_root = create_database_project(tmp_path)
+
+    assert database.validate_database_project(project_root) == (
+        project_root,
+        project_root / "alembic",
+    )
+
+
+def test_validate_database_project_requires_migrations_path(tmp_path: Path) -> None:
+    project_root = create_database_project(tmp_path)
+    manifest_path = project_root / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            'migrations = "alembic"\n', ""
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="migrations"):
         database.validate_database_project(project_root)
 
 
