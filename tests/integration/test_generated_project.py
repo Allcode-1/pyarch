@@ -5,18 +5,27 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import load_manifest
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 from pyarch.services.add_integration import add_integration
 from pyarch.services.create_module import create_module
 from pyarch.services.create_project import create_project
 
 
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ProjectPaths(),
+        ProjectPaths(application="backend", tests="checks", migrations="migrations"),
+    ],
+    ids=["default-paths", "custom-paths"],
+)
 def test_generated_project_supports_module_and_auth_workflow(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    paths: ProjectPaths,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    project_dir = create_project("demo", DatabaseEngine.SQLITE)
+    project_dir = create_project("demo", DatabaseEngine.SQLITE, paths=paths)
 
     _, module_files = create_module("tasks", start=project_dir)
     _, auth_files = add_integration("auth", start=project_dir)
@@ -27,7 +36,9 @@ def test_generated_project_supports_module_and_auth_workflow(
     )
 
     manifest = load_manifest(project_dir)
+    app_dir = project_dir / paths.application
 
+    assert manifest.paths == paths
     assert all(file_path.is_file() for file_path in module_files)
     assert all(file_path.is_file() for file_path in auth_files)
     assert all(file_path.is_file() for file_path in protected_module_files)
@@ -35,9 +46,12 @@ def test_generated_project_supports_module_and_auth_workflow(
     assert manifest.state.integrations == ["auth"]
     assert not (project_dir / "docker-compose.yml").exists()
     assert not (project_dir / "Dockerfile").exists()
-    assert "get_current_active_user" in (
-        project_dir / "app" / "api" / "v1" / "notes.py"
-    ).read_text(encoding="utf-8")
+    assert (project_dir / paths.tests / "test_tasks.py").is_file()
+    assert "get_current_active_user" in (app_dir / "api" / "v1" / "notes.py").read_text(
+        encoding="utf-8"
+    )
+    if paths.application != "app":
+        assert not (project_dir / "app").exists()
 
     environment = {
         **os.environ,
@@ -45,24 +59,19 @@ def test_generated_project_supports_module_and_auth_workflow(
         "TEST_DATABASE_URL": "sqlite:///./app_test.db",
     }
     environment.pop("VIRTUAL_ENV", None)
-    result = subprocess.run(
-        ("uv", "run", "ruff", "check", "app", "tests"),
-        cwd=project_dir,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
+    commands = (
+        ("ruff", "check", paths.application, paths.tests),
+        ("ruff", "format", "--check", paths.application, paths.tests),
+        ("pytest",),
     )
+    for command in commands:
+        result = subprocess.run(
+            ("uv", "run", "python", "-m", *command),
+            cwd=project_dir,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-    assert result.returncode == 0, result.stdout + result.stderr
-
-    result = subprocess.run(
-        ("uv", "run", "pytest"),
-        cwd=project_dir,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
+        assert result.returncode == 0, result.stdout + result.stderr

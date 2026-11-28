@@ -12,7 +12,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "{{ python_version }}"
 
       - name: Install dependencies
         run: |
@@ -20,7 +20,7 @@ jobs:
           uv sync
 
       - name: Lint
-        run: uv run ruff check app tests
+        run: uv run ruff check {{ app_package }} {{ tests_dir }}
 
       - name: Test
         run: uv run pytest

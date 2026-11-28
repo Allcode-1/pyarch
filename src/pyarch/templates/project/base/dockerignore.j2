@@ -6,7 +6,9 @@
 .ruff_cache/
 __pycache__/
 *.py[cod]
-alembic/versions/
-tests/
+{% if migrations_dir %}
+{{ migrations_dir }}/versions/
+{% endif %}
+{{ tests_dir }}/
 docs/
 dist/

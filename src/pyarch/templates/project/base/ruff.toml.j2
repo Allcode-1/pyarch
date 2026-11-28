@@ -1,8 +1,16 @@
-extend-exclude = ["alembic/versions"]
+{% if migrations_dir %}
+extend-exclude = ["{{ migrations_dir }}/versions"]
 
+{% endif %}
 [lint]
 ignore = ["B008"]
 
+[lint.isort]
+# The default migrations folder is also named "alembic"; keep the package
+# third-party regardless of the configured migrations directory.
+known-third-party = ["alembic"]
+
 [lint.per-file-ignores]
-"app/api/v1/router.py" = ["I001"]
-"app/models/__init__.py" = ["I001", "RUF022"]
+"{{ app_package }}/api/v1/router.py" = ["I001"]
+"{{ app_package }}/models/__init__.py" = ["I001", "RUF022"]
+"{{ app_package }}/core/config.py" = ["I001"]

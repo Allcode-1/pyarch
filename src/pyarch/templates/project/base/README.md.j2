@@ -4,8 +4,8 @@ This project was generated with PyArch.
 
 ## Setup
 
-1. Copy `.env.example` to `.env` and update the database settings.
-2. Configure the application and test databases.
+1. Review `.env` (created from `.env.example` with working local defaults).
+2. Change host ports or credentials there if they clash with other services.
 {% if database == "postgres" -%}
 3. Initialize the database schema:
 
@@ -22,7 +22,7 @@ pyarch db init
 {% if database == "postgres" -%}
 docker compose up -d
 {% else -%}
-uv run fastapi dev app/main.py
+uv run fastapi dev {{ app_package }}/main.py
 {% endif %}
 ```
 

@@ -1,6 +1,11 @@
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 from pyarch.generators.common.renderer import render_template
+from pyarch.generators.integration.auth import register_auth_settings
+from pyarch.generators.module.layered import register_model, register_router
 from pyarch.generators.project.base import (
     create_ci_workflow,
     create_docker_compose,
@@ -8,29 +13,154 @@ from pyarch.generators.project.base import (
     create_ruff_config,
 )
 
+RENDER_CONTEXT = {
+    "app_package": "backend",
+    "tests_dir": "checks",
+    "migrations_dir": "db/migrations",
+    "project_name": "demo",
+    "database": "postgres",
+    "python_version": "3.13",
+    "module_name": "tasks",
+    "model_name": "Task",
+    "resource_name": "tasks",
+    "table_name": "tasks",
+    "id_type": "int",
+}
+
+PROJECT_BASE_TEMPLATES = (
+    "project/base/Dockerfile.j2",
+    "project/base/README.md.j2",
+    "project/base/ci.yml.j2",
+    "project/base/conftest.py.j2",
+    "project/base/docker-compose.postgres.yml.j2",
+    "project/base/docker-compose.sqlite.yml.j2",
+    "project/base/dockerignore.j2",
+    "project/base/main.py.j2",
+    "project/base/ruff.toml.j2",
+)
+
+LAYERED_TEMPLATES = (
+    "layered/alembic_env.py.j2",
+    "layered/config.py.j2",
+    "layered/env.example.j2",
+    "layered/errors.py.j2",
+    "layered/exception_handlers.py.j2",
+    "layered/models_init.py.j2",
+    "layered/pagination.py.j2",
+    "layered/router.py.j2",
+    "layered/session.py.j2",
+)
+
+MODULE_TEMPLATE_CONTEXT = {
+    "module_name": "tasks",
+    "model_name": "Task",
+    "resource_name": "tasks",
+    "table_name": "tasks",
+    "id_type": "int",
+}
+
+ALL_PYTHON_TEMPLATES = (
+    "project/base/conftest.py.j2",
+    "project/base/main.py.j2",
+    "layered/alembic_env.py.j2",
+    "layered/config.py.j2",
+    "layered/errors.py.j2",
+    "layered/exception_handlers.py.j2",
+    "layered/models_init.py.j2",
+    "layered/pagination.py.j2",
+    "layered/router.py.j2",
+    "layered/session.py.j2",
+    "layered/module/module_model.py.j2",
+    "layered/module/module_schema.py.j2",
+    "layered/module/module_repo.py.j2",
+    "layered/module/module_service.py.j2",
+    "layered/module/module_router.py.j2",
+    "layered/module/module_router_protected.py.j2",
+    "layered/auth/service.py.j2",
+    "layered/auth/routes.py.j2",
+)
+
 
 def test_python_templates_render_to_valid_python() -> None:
-    module_context = {
-        "module_name": "tasks",
-        "model_name": "Task",
-        "resource_name": "tasks",
-        "table_name": "tasks",
-        "id_type": "int",
-    }
-    template_names = (
-        "layered/module/module_model.py.j2",
-        "layered/module/module_schema.py.j2",
-        "layered/module/module_repo.py.j2",
-        "layered/module/module_service.py.j2",
-        "layered/module/module_router.py.j2",
-        "layered/module/module_router_protected.py.j2",
-        "layered/auth/service.py.j2",
-        "layered/auth/routes.py.j2",
-    )
-
-    for template_name in template_names:
-        source = render_template(template_name, **module_context)
+    for template_name in ALL_PYTHON_TEMPLATES:
+        source = render_template(template_name, **RENDER_CONTEXT)
         compile(source, template_name, "exec")
+
+
+def test_project_templates_have_no_app_package_leftovers() -> None:
+    for template_name in (*PROJECT_BASE_TEMPLATES, *LAYERED_TEMPLATES):
+        source = render_template(template_name, **RENDER_CONTEXT)
+        assert not re.search(
+            r"(?m)^(?:from|import) app[. ]",
+            source,
+        ), f"{template_name}: leftover application package import"
+        assert not re.search(
+            r"(?<![\w.-])app/",
+            source,
+        ), f"{template_name}: leftover application package path"
+
+
+def test_python_templates_are_format_stable(tmp_path: Path) -> None:
+    rendered = {
+        "errors.py": render_template("layered/errors.py.j2", **RENDER_CONTEXT),
+        "main.py": render_template("project/base/main.py.j2", **RENDER_CONTEXT),
+        "conftest.py": render_template("project/base/conftest.py.j2", **RENDER_CONTEXT),
+        "session.py": render_template("layered/session.py.j2", **RENDER_CONTEXT),
+        "pagination.py": render_template("layered/pagination.py.j2", **RENDER_CONTEXT),
+        "exception_handlers.py": render_template(
+            "layered/exception_handlers.py.j2", **RENDER_CONTEXT
+        ),
+        "alembic_env.py": render_template(
+            "layered/alembic_env.py.j2", **RENDER_CONTEXT
+        ),
+    }
+
+    models_init = render_template("layered/models_init.py.j2", **RENDER_CONTEXT)
+    models_init_path = tmp_path / "models_init.py"
+    models_init_path.write_text(models_init, encoding="utf-8")
+    for module_name, model_name in (("tasks", "Task"), ("notes", "Note")):
+        register_model(models_init_path, module_name, model_name, app_package="backend")
+    rendered["models_init.py"] = models_init_path.read_text(encoding="utf-8")
+
+    router = render_template("layered/router.py.j2", **RENDER_CONTEXT)
+    router_path = tmp_path / "router.py"
+    router_path.write_text(router, encoding="utf-8")
+    register_router(router_path, "tasks", "tasks", app_package="backend")
+    rendered["router.py"] = router_path.read_text(encoding="utf-8")
+
+    config = render_template("layered/config.py.j2", **RENDER_CONTEXT)
+    config_path = tmp_path / "config.py"
+    config_path.write_text(config, encoding="utf-8")
+    register_auth_settings(config_path, app_package="backend")
+    rendered["config.py"] = config_path.read_text(encoding="utf-8")
+
+    for file_name, source in rendered.items():
+        file_path = tmp_path / file_name
+        file_path.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "ruff", "format", "--check", str(file_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"{file_name}: {result.stdout}{result.stderr}"
+
+
+def test_ruff_config_without_migrations_drops_exclude() -> None:
+    source = render_template(
+        "project/base/ruff.toml.j2",
+        app_package="backend",
+        migrations_dir=None,
+    )
+    assert "extend-exclude" not in source
+    assert '"backend/api/v1/router.py"' in source
+
+    with_migrations = render_template(
+        "project/base/ruff.toml.j2",
+        app_package="backend",
+        migrations_dir="db/migrations",
+    )
+    assert 'extend-exclude = ["db/migrations/versions"]' in with_migrations
 
 
 def test_compose_templates_do_not_manage_migrations() -> None:

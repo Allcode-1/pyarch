@@ -4,30 +4,43 @@ Create a base for any project.
 
 from pathlib import Path
 
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 from pyarch.generators.common.commands import run_command
-from pyarch.generators.common.filesystem import create_empty_dir, create_empty_file
+from pyarch.generators.common.filesystem import (
+    DEFAULT_PROJECT_PATHS,
+    create_empty_dir,
+    create_empty_file,
+)
 from pyarch.generators.common.gitignore import (
     BASE_GITIGNORE_ENTRIES,
     ensure_gitignore_entries,
 )
 from pyarch.generators.common.renderer import create_file_from_template
 
+# Must match the python image in the Dockerfile and the CI interpreter.
+PROJECT_PYTHON_VERSION = "3.13"
+
 
 def create_base_dir(
     project_dir: Path,
     project_name: str,
     database: DatabaseEngine,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> Path:
 
     project_dir.mkdir(parents=True, exist_ok=False)
 
-    # creating base uv app
+    # Plain application layout: no build backend, no src/<name> package.
     run_command(
         "uv",
         "init",
         "--name",
         project_name,
+        "--app",
+        "--no-package",
+        "--python",
+        PROJECT_PYTHON_VERSION,
         "--no-workspace",
         ".",
         cwd=project_dir,
@@ -37,12 +50,12 @@ def create_base_dir(
     ensure_gitignore_entries(project_dir, "base", BASE_GITIGNORE_ENTRIES)
 
     if database is DatabaseEngine.POSTGRES:
-        create_dockerfile(project_dir)
-        create_dockerignore(project_dir)
+        create_dockerfile(project_dir, paths=paths)
+        create_dockerignore(project_dir, paths=paths)
         create_docker_compose(project_dir)
 
-    create_ruff_config(project_dir)
-    create_ci_workflow(project_dir)
+    create_ruff_config(project_dir, paths=paths)
+    create_ci_workflow(project_dir, paths=paths)
 
     # docs
     create_docs_dir(project_dir)
@@ -50,17 +63,29 @@ def create_base_dir(
     return project_dir
 
 
-def create_dockerfile(project_dir: Path) -> None:
+def create_dockerfile(
+    project_dir: Path,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+) -> None:
     create_file_from_template(
         template_name="project/base/Dockerfile.j2",
         output_path=project_dir / "Dockerfile",
+        app_package=paths.application,
+        python_version=PROJECT_PYTHON_VERSION,
     )
 
 
-def create_dockerignore(project_dir: Path) -> None:
+def create_dockerignore(
+    project_dir: Path,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+) -> None:
     create_file_from_template(
         template_name="project/base/dockerignore.j2",
         output_path=project_dir / ".dockerignore",
+        tests_dir=paths.tests,
+        migrations_dir=paths.migrations,
     )
 
 
@@ -71,17 +96,30 @@ def create_docker_compose(project_dir: Path) -> None:
     )
 
 
-def create_ruff_config(project_dir: Path) -> None:
+def create_ruff_config(
+    project_dir: Path,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+) -> None:
     create_file_from_template(
         template_name="project/base/ruff.toml.j2",
         output_path=project_dir / "ruff.toml",
+        app_package=paths.application,
+        migrations_dir=paths.migrations,
     )
 
 
-def create_ci_workflow(project_dir: Path) -> None:
+def create_ci_workflow(
+    project_dir: Path,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+) -> None:
     create_file_from_template(
         template_name="project/base/ci.yml.j2",
         output_path=project_dir / ".github" / "workflows" / "ci.yml",
+        app_package=paths.application,
+        tests_dir=paths.tests,
+        python_version=PROJECT_PYTHON_VERSION,
     )
 
 
@@ -95,10 +133,13 @@ def create_readme_file(
     project_dir: Path,
     project_name: str,
     database: str,
+    *,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> None:
     create_file_from_template(
         template_name="project/base/README.md.j2",
         output_path=project_dir / "README.md",
         project_name=project_name,
         database=database,
+        app_package=paths.application,
     )
