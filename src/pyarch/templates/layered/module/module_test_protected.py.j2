@@ -78,6 +78,20 @@ def test_{{ resource_name }}_list_supports_pagination(client):
     assert [item["id"] for item in response.json()] == [second["id"]]
 
 
+def test_{{ module_name }}_patch_rejects_null_title(client):
+    _, tokens = register_and_login(client, username="{{ module_name }}_editor")
+    access_token = tokens["access_token"]
+    created = create_{{ module_name }}(client, access_token)
+
+    response = client.patch(
+        f"{MODULE_PATH}{created['id']}",
+        json={"title": None},
+        headers=auth_headers(access_token),
+    )
+
+    assert response.status_code == 422
+
+
 def test_{{ resource_name }}_require_authentication(client):
     response = client.get(MODULE_PATH)
 

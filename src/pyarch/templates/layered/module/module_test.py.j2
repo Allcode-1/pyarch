@@ -48,6 +48,14 @@ def test_{{ resource_name }}_list_supports_pagination(client):
 
     assert response.status_code == 200
     assert [item["id"] for item in response.json()] == [second["id"]]
+
+
+def test_{{ module_name }}_patch_rejects_null_title(client):
+    created = create_{{ module_name }}(client)
+
+    response = client.patch(f"{MODULE_PATH}{created['id']}", json={"title": None})
+
+    assert response.status_code == 422
 {% if cached %}
 
 
