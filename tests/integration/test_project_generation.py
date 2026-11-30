@@ -127,6 +127,35 @@ def test_create_project_rejects_invalid_paths(
     assert not list(tmp_path.glob(".demo.pyarch-*"))
 
 
+@pytest.mark.parametrize("name", ["my app", "-demo", "demo-", "demo/sub", "..", "дом"])
+def test_create_project_rejects_invalid_names(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="Invalid project name"):
+        create_project_service.create_project(name, DatabaseEngine.SQLITE)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_create_project_rejects_nesting_inside_existing_project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "pyarch.toml").write_text("", encoding="utf-8")
+    nested = tmp_path / "app"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+
+    with pytest.raises(ValueError, match="inside the PyArch project"):
+        create_project_service.create_project("demo", DatabaseEngine.SQLITE)
+
+    assert list(nested.iterdir()) == []
+
+
 def test_create_project_threads_custom_paths(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

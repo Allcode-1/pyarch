@@ -1,13 +1,17 @@
+import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from pyarch.config.manifest import create_manifest
+from pyarch.config.manifest import MANIFEST_NAME, create_manifest, find_project_root
 from pyarch.config.models import DatabaseEngine, ProjectPaths, validate_project_paths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.project.base import create_base_dir, create_readme_file
 from pyarch.generators.project.layered import create_layered_project
+
+# PEP 508 distribution name; it doubles as the project directory name.
+PROJECT_NAME_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 
 
 def create_project(
@@ -18,10 +22,25 @@ def create_project(
 ) -> Path:
     database = DatabaseEngine(database)
     validate_project_paths(paths)
+    if not PROJECT_NAME_PATTERN.fullmatch(project_name):
+        raise ValueError(
+            f"Invalid project name {project_name!r}: use letters, digits, '.', '_' "
+            "or '-', starting and ending with a letter or digit"
+        )
     project_dir = (Path.cwd() / project_name).resolve()
 
     if project_dir.exists():
         raise FileExistsError(f"Project directory already exists: {project_dir}")
+
+    try:
+        parent_project = find_project_root(project_dir.parent)
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError(
+            f"Cannot create a project inside the PyArch project at {parent_project} "
+            f"({MANIFEST_NAME} found); run `pyarch init` outside of it"
+        )
 
     staging_dir = project_dir.parent / f".{project_dir.name}.pyarch-{uuid4().hex}"
     published = False
