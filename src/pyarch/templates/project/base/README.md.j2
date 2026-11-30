@@ -22,7 +22,7 @@ pyarch db init
 {% if database == "postgres" -%}
 docker compose up -d
 {% else -%}
-uv run fastapi dev {{ app_package }}/main.py
+uv run uvicorn {{ app_package }}.main:app --reload
 {% endif %}
 ```
 
