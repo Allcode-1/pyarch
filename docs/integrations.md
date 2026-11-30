@@ -38,7 +38,9 @@ Adds:
 - the `redis` dependency and `fakeredis` as a dev dependency;
 - `app/infra/redis/` with the client and cache helpers;
 - `RedisSettings` in `Settings` and `REDIS__URL` in `.env` / `.env.example`;
-- for PostgreSQL projects, a `redis` service in `docker-compose.yml`;
+- for PostgreSQL projects, a `redis` service in `docker-compose.yml`; the api
+  service gets `REDIS__URL` and `depends_on: redis` (`service_started`, so an
+  unhealthy cache never blocks the API);
 - a test fixture that replaces Redis with in-memory `fakeredis`.
 
 ## Caching CRUD Modules

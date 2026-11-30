@@ -1,10 +1,12 @@
-"""Marker-first insertion of Compose services and service environment entries.
+"""Marker-first insertion of Compose services, environment entries and dependencies.
 
 Generated projects carry two marker comments in ``docker-compose.yml``:
 ``# pyarch:compose-services`` as the last line of the top-level ``services``
 mapping and ``# pyarch:api-environment`` as the last entry of the api
 service's ``environment`` mapping.  Both functions fall back to plain
 structural parsing for projects generated before the markers existed.
+``insert_service_dependency`` needs no marker: it appends to the service's
+``depends_on`` block, creating it when missing.
 """
 
 from collections.abc import Sequence
@@ -15,6 +17,7 @@ COMPOSE_API_ENVIRONMENT_MARKER = "# pyarch:api-environment"
 
 SERVICES_KEY = "services:"
 ENVIRONMENT_KEY = "environment:"
+DEPENDS_ON_KEY = "depends_on:"
 SERVICE_INDENT = 2
 SERVICE_BODY_INDENT = 4
 ENVIRONMENT_INDENT = 4
@@ -108,6 +111,81 @@ def insert_service_environment(
     lines[index:index] = [_environment_entry(lines[index - 1], key, value, list_form)]
     _write_lines(compose_path, lines, newline)
     return True
+
+
+def insert_service_dependency(
+    compose_path: Path,
+    service_name: str,
+    dependency: str,
+    condition: str = "service_started",
+) -> bool:
+    """Add ``dependency`` to the ``depends_on`` of a service.
+
+    Creates ``depends_on`` in long form (``{dependency}: {condition: ...}``)
+    when the service lacks it, follows the existing form otherwise, and
+    returns ``False`` when the dependency is already listed.
+    """
+
+    lines, newline = _read_lines(compose_path)
+    services_start, services_end = _services_block(lines, compose_path)
+    service = _find_service(lines, services_start, services_end, service_name)
+    if service is None:
+        raise ValueError(
+            f"Service {service_name!r} was not found under "
+            f"{SERVICES_KEY!r} in {compose_path}"
+        )
+    body_start, body_end = _service_body(lines, service, services_end)
+
+    depends_on = _find_key(lines, body_start, body_end, DEPENDS_ON_KEY)
+    if depends_on is None:
+        for text in lines[body_start:body_end]:
+            if _indent(text) == SERVICE_BODY_INDENT and text.strip().startswith(
+                DEPENDS_ON_KEY
+            ):
+                raise ValueError(
+                    f"Inline {DEPENDS_ON_KEY!r} of service {service_name!r} in "
+                    f"{compose_path} is not supported; use a block mapping"
+                )
+        index = _content_end(lines, body_start, body_end)
+        lines[index:index] = [
+            f"{' ' * SERVICE_BODY_INDENT}{DEPENDS_ON_KEY}",
+            *_dependency_entry(
+                " " * ENVIRONMENT_ENTRY_INDENT, dependency, condition, list_form=False
+            ),
+        ]
+        _write_lines(compose_path, lines, newline)
+        return True
+
+    entry_start, entry_end = _environment_entries(lines, depends_on, body_end)
+    entries = [
+        index
+        for index in range(entry_start, entry_end)
+        if _is_mapping_content(lines[index])
+    ]
+    entry_indent = _indent(lines[entries[0]]) if entries else ENVIRONMENT_ENTRY_INDENT
+    list_form = bool(entries) and lines[entries[0]].strip().startswith("-")
+    for index in entries:
+        if _indent(lines[index]) != entry_indent:
+            continue
+        stripped = lines[index].strip()
+        name = stripped[1:] if list_form else stripped.partition(":")[0]
+        if name.strip().strip("\"'") == dependency:
+            return False
+
+    index = entries[-1] + 1 if entries else depends_on + 1
+    lines[index:index] = _dependency_entry(
+        " " * entry_indent, dependency, condition, list_form=list_form
+    )
+    _write_lines(compose_path, lines, newline)
+    return True
+
+
+def _dependency_entry(
+    indent: str, dependency: str, condition: str, *, list_form: bool
+) -> list[str]:
+    if list_form:
+        return [f"{indent}- {dependency}"]
+    return [f"{indent}{dependency}:", f"{indent}  condition: {condition}"]
 
 
 def _environment_entry(previous: str, key: str, value: str, list_form: bool) -> str:

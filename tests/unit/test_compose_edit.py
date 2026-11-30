@@ -6,6 +6,7 @@ from pyarch.generators.common.compose_edit import (
     COMPOSE_API_ENVIRONMENT_MARKER,
     COMPOSE_SERVICES_MARKER,
     insert_compose_service,
+    insert_service_dependency,
     insert_service_environment,
 )
 from pyarch.generators.common.renderer import render_template
@@ -338,3 +339,63 @@ def test_insert_service_environment_crlf_round_trips(tmp_path: Path) -> None:
     assert data.count(b"\r\n") == data.count(b"\n")
     assert b"\r\n  redis:\r\n" in data
     assert b"\r\n      REDIS_URL: redis://x:6379/0\r\n" in data
+
+
+def test_insert_service_dependency_extends_long_form(compose_file: Path) -> None:
+    assert insert_service_dependency(compose_file, "api", "redis") is True
+
+    assert (
+        "    depends_on:\n"
+        "      db:\n"
+        "        condition: service_healthy\n"
+        "      redis:\n"
+        "        condition: service_started\n"
+    ) in compose_file.read_text(encoding="utf-8")
+
+
+def test_insert_service_dependency_is_idempotent(compose_file: Path) -> None:
+    insert_service_dependency(compose_file, "api", "redis")
+    before = compose_file.read_text(encoding="utf-8")
+
+    assert insert_service_dependency(compose_file, "api", "redis") is False
+    assert insert_service_dependency(compose_file, "api", "db") is False
+    assert compose_file.read_text(encoding="utf-8") == before
+
+
+def test_insert_service_dependency_creates_missing_block(tmp_path: Path) -> None:
+    path = _written(tmp_path, LIST_COMPOSE)
+
+    assert insert_service_dependency(path, "worker", "redis") is True
+
+    assert (
+        "    command: worker\n"
+        "    depends_on:\n"
+        "      redis:\n"
+        "        condition: service_started\n"
+        "\n"
+        "volumes:\n"
+    ) in path.read_text(encoding="utf-8")
+
+
+def test_insert_service_dependency_appends_list_form(tmp_path: Path) -> None:
+    path = _written(
+        tmp_path,
+        "services:\n  api:\n    depends_on:\n      - db\n    ports:\n      - 1:1\n",
+    )
+
+    assert insert_service_dependency(path, "api", "redis") is True
+
+    assert path.read_text(encoding="utf-8") == (
+        "services:\n  api:\n    depends_on:\n      - db\n      - redis\n"
+        "    ports:\n      - 1:1\n"
+    )
+
+
+def test_insert_service_dependency_rejects_inline_form(tmp_path: Path) -> None:
+    text = "services:\n  api:\n    depends_on: [db]\n"
+    path = _written(tmp_path, text)
+
+    with pytest.raises(ValueError, match="Inline 'depends_on:'"):
+        insert_service_dependency(path, "api", "redis")
+
+    assert path.read_text(encoding="utf-8") == text

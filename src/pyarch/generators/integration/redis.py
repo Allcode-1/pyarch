@@ -4,6 +4,7 @@ from pyarch.config.models import ProjectManifest, ProjectPaths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.compose_edit import (
     insert_compose_service,
+    insert_service_dependency,
     insert_service_environment,
 )
 from pyarch.generators.common.filesystem import (
@@ -221,6 +222,11 @@ def register_redis_compose(compose_file: Path, *, api_service: str) -> Path:
     try:
         insert_service_environment(
             compose_file, api_service, "REDIS__URL", REDIS_COMPOSE_URL
+        )
+        # service_started, not service_healthy: the cache is optional, so an
+        # unhealthy Redis must not keep the API down.
+        insert_service_dependency(
+            compose_file, api_service, REDIS_COMPOSE_SERVICE, "service_started"
         )
     except ValueError as error:
         raise ValueError(
