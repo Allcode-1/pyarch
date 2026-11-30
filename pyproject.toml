@@ -1,7 +1,7 @@
 [project]
 name = "PyArch-CLI"
 version = "0.4.0"
-description = "Stateful CLI generator for Layered FastAPI projects"
+description = "CLI for creating and extending FastAPI projects"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT"
