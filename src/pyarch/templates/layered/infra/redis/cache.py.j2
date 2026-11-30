@@ -1,8 +1,11 @@
 import logging
+import time
 from functools import lru_cache
 from typing import Protocol
 
 from redis import Redis, RedisError
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 from {{ app_package }}.core.config import settings
 
@@ -26,9 +29,11 @@ def cache_key(namespace: str, *parts: object) -> str:
 class RedisCache:
     """Cache-aside storage that degrades to a cache miss when Redis is down.
 
-    Reads and writes never raise: the caller falls back to the database. A
-    failed invalidation is logged as an error because the stale entry stays
-    readable until its TTL expires.
+    Reads and writes never raise: the caller falls back to the database. After
+    a failure, reads and writes skip Redis for ``failure_cooldown_seconds`` so an
+    unavailable server does not add its timeout to every request. Invalidation
+    always tries Redis; a failed one is logged as an error because the stale
+    entry stays readable until its TTL expires.
     """
 
     def __init__(
@@ -37,24 +42,33 @@ class RedisCache:
         *,
         key_prefix: str,
         default_ttl_seconds: int,
+        failure_cooldown_seconds: float = 0.0,
     ) -> None:
         self._client = client
         self._key_prefix = key_prefix
         self._default_ttl_seconds = default_ttl_seconds
+        self._failure_cooldown_seconds = failure_cooldown_seconds
+        self._skip_until = 0.0
 
     def get(self, key: str) -> str | None:
+        if self._is_cooling_down():
+            return None
         try:
             value = self._client.get(self._full_key(key))
         except RedisError as error:
+            self._record_failure()
             logger.warning("Cache read failed for %s: %s", key, error)
             return None
         return value if isinstance(value, str) else None
 
     def set(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
+        if self._is_cooling_down():
+            return
         ttl = self._default_ttl_seconds if ttl_seconds is None else ttl_seconds
         try:
             self._client.set(self._full_key(key), value, ex=ttl)
         except RedisError as error:
+            self._record_failure()
             logger.warning("Cache write failed for %s: %s", key, error)
 
     def delete(self, *keys: str) -> None:
@@ -63,7 +77,14 @@ class RedisCache:
         try:
             self._client.delete(*(self._full_key(key) for key in keys))
         except RedisError as error:
+            self._record_failure()
             logger.error("Cache invalidation failed for %s: %s", ", ".join(keys), error)
+
+    def _is_cooling_down(self) -> bool:
+        return time.monotonic() < self._skip_until
+
+    def _record_failure(self) -> None:
+        self._skip_until = time.monotonic() + self._failure_cooldown_seconds
 
     def _full_key(self, key: str) -> str:
         return f"{self._key_prefix}:{key}"
@@ -76,12 +97,17 @@ def get_redis_client() -> Redis:
         decode_responses=True,
         socket_timeout=settings.redis.socket_timeout_seconds,
         socket_connect_timeout=settings.redis.socket_timeout_seconds,
+        # Fail fast: a cache miss is cheaper than retrying an unavailable server.
+        retry=Retry(NoBackoff(), 0),
     )
 
 
+@lru_cache
 def get_cache() -> Cache:
+    # One shared instance so the failure cooldown applies across requests.
     return RedisCache(
         get_redis_client(),
         key_prefix=settings.redis.key_prefix,
         default_ttl_seconds=settings.redis.ttl_seconds,
+        failure_cooldown_seconds=settings.redis.failure_cooldown_seconds,
     )

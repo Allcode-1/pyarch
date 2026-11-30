@@ -48,6 +48,7 @@ def redis_env_block(*, with_compose: bool) -> str:
         REDIS_ENV_MARKER,
         "REDIS__URL=redis://localhost:6379/0",
         "# REDIS__TTL_SECONDS=300",
+        "# REDIS__FAILURE_COOLDOWN_SECONDS=30",
     ]
     if with_compose:
         lines.append(

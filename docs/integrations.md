@@ -55,7 +55,10 @@ Requires the redis integration; can be combined with `--protected`.
 - `404` responses are not cached.
 - An entry that no longer matches the response schema is dropped and reloaded.
 - Redis errors never fail a request: they are logged and the request goes to
-  the database.
+  the database. After a failure reads and writes skip Redis for
+  `REDIS__FAILURE_COOLDOWN_SECONDS` (30 by default), so an unavailable Redis
+  costs one connection timeout instead of one per request; invalidation is
+  always attempted.
 
 Limits:
 

@@ -6,3 +6,4 @@ class RedisSettings(BaseModel):
     key_prefix: str = {{ project_name | tojson }}
     ttl_seconds: int = 300
     socket_timeout_seconds: float = 0.5
+    failure_cooldown_seconds: float = 30.0
