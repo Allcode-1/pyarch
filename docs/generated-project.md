@@ -55,6 +55,9 @@ Options:
 Module names are singular Python identifiers. PyArch derives the table and route
 names: `book` produces the `books` table and `/api/v1/books`. Names that are
 already plural (`books`, `people`, `news`) are kept as they are.
+Two modules can not share a table: `book` and `books` both map to `books`, so
+the second one is rejected. With the auth integration, names mapping to `users`
+or `refresh_sessions` are rejected as well.
 
 ## Manifest
 

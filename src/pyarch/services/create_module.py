@@ -3,11 +3,12 @@ from pathlib import Path
 from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
 from pyarch.config.models import Architecture
 from pyarch.generators.common.filesystem import rollback_file_changes
-from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
+from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME, AUTH_TABLE_NAMES
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
 from pyarch.generators.module.layered import (
     create_layered_module,
     normalize_module_name,
+    pluralize_identifier,
 )
 
 
@@ -41,6 +42,12 @@ def create_module(
             "Run `pyarch add integration redis` first."
         )
 
+    ensure_unique_table_name(
+        normalized_name,
+        manifest.state.modules,
+        auth_enabled=AUTH_INTEGRATION_NAME in manifest.state.integrations,
+    )
+
     app_path = project_root / manifest.paths.application
     tracked_files = (
         app_path / "models" / f"{normalized_name}.py",
@@ -69,3 +76,26 @@ def create_module(
         save_manifest(project_root, manifest)
 
     return project_root, created_files
+
+
+def ensure_unique_table_name(
+    module_name: str,
+    existing_modules: list[str],
+    *,
+    auth_enabled: bool,
+) -> None:
+    """Reject modules whose table name and URL prefix are already taken."""
+
+    table_name = pluralize_identifier(module_name)
+    for existing in existing_modules:
+        if pluralize_identifier(existing) == table_name:
+            raise ValueError(
+                f"Module {module_name!r} would reuse table and URL "
+                f"{table_name!r} of module {existing!r}"
+            )
+
+    if auth_enabled and table_name in AUTH_TABLE_NAMES:
+        raise ValueError(
+            f"Module {module_name!r} would reuse table {table_name!r} "
+            "of the auth integration"
+        )

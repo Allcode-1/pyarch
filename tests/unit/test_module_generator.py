@@ -254,3 +254,30 @@ def test_create_module_cached_records_module_in_manifest(tmp_path: Path) -> None
     manifest = load_manifest(tmp_path)
     assert manifest.state.modules == ["tasks", "notes"]
     assert manifest.state.cached_modules == ["tasks"]
+
+
+@pytest.mark.parametrize(
+    ("name", "modules", "integrations", "message"),
+    [
+        ("books", ["book"], (), "reuse table and URL 'books' of module 'book'"),
+        ("person", ["people"], (), "reuse table and URL 'people'"),
+        ("user", [], ("auth",), "table 'users' of the auth integration"),
+        ("refresh_session", [], ("auth",), "'refresh_sessions' of the auth"),
+    ],
+)
+def test_create_module_rejects_table_collisions(
+    tmp_path: Path,
+    name: str,
+    modules: list[str],
+    integrations: tuple[str, ...],
+    message: str,
+) -> None:
+    _make_manifest_project(tmp_path, integrations)
+    manifest = load_manifest(tmp_path)
+    manifest.state.modules.extend(modules)
+    save_manifest(tmp_path, manifest)
+
+    with pytest.raises(ValueError, match=message):
+        create_module(name, start=tmp_path)
+
+    assert load_manifest(tmp_path).state.modules == modules

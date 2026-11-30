@@ -27,9 +27,14 @@ from pyarch.generators.common.source_edit import (
     insert_statement,
 )
 from pyarch.generators.integration.spec import IntegrationSpec
-from pyarch.generators.module.layered import ensure_layered_project, register_model
+from pyarch.generators.module.layered import (
+    ensure_layered_project,
+    pluralize_identifier,
+    register_model,
+)
 
 AUTH_INTEGRATION_NAME = "auth"
+AUTH_TABLE_NAMES = frozenset({"users", "refresh_sessions"})
 AUTH_SETTINGS_FIELD_LINE = "auth_jwt: AuthJWTSettings = AuthJWTSettings()"
 AUTH_ENV_MARKER = "# PyArch auth integration"
 AUTH_ENV_BLOCK = f"""
@@ -251,6 +256,11 @@ def auth_tracked_dirs(
 
 
 def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, ...]:
+    for module_name in manifest.state.modules:
+        if pluralize_identifier(module_name) in AUTH_TABLE_NAMES:
+            raise ValueError(
+                f"Auth integration tables conflict with module {module_name!r}"
+            )
     return create_auth_integration(
         project_dir,
         manifest.database.engine,
