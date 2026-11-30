@@ -3,13 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from pyarch.config.models import ProjectPaths
+from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 from pyarch.generators.module.layered import (
     create_layered_module,
     normalize_module_name,
     pluralize_identifier,
     to_pascal_case,
 )
+from pyarch.services.create_module import create_module
 
 
 @pytest.mark.parametrize(
@@ -161,3 +163,69 @@ def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
     )
     assert "from backend.core.errors import AppError" in service_text
     assert "from backend.repositories.inventory_item import (" in service_text
+
+
+def test_create_layered_module_cached_wires_cache_into_all_layers(
+    tmp_path: Path,
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    _make_layered_skeleton(tmp_path, paths)
+
+    create_layered_module(
+        tmp_path,
+        "inventory_item",
+        "sqlite",
+        cached=True,
+        paths=paths,
+    )
+
+    app_dir = tmp_path / "backend"
+    service_text = (app_dir / "services" / "inventory_item.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.infra.redis.cache import Cache, cache_key" in service_text
+    assert 'CACHE_NAMESPACE = "inventory_item"' in service_text
+    assert "def __init__(self, db: Session, cache: Cache):" in service_text
+
+    router_text = (app_dir / "api" / "v1" / "inventory_item.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.infra.redis.cache import Cache, get_cache" in router_text
+    assert "CacheDep = Annotated[Cache, Depends(get_cache)]" in router_text
+    assert "InventoryItemService(db, cache)" in router_text
+
+    test_text = (tmp_path / "checks" / "test_inventory_item.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from backend.infra.redis.cache import cache_key" in test_text
+    assert "def test_inventory_item_get_is_cached(client, fake_cache):" in test_text
+
+
+def _make_manifest_project(
+    project_dir: Path, integrations: tuple[str, ...] = ()
+) -> None:
+    paths = ProjectPaths()
+    _make_layered_skeleton(project_dir, paths)
+    manifest = create_manifest(project_dir, "demo", DatabaseEngine.SQLITE, paths)
+    manifest.state.integrations.extend(integrations)
+    save_manifest(project_dir, manifest)
+
+
+def test_create_module_cached_requires_redis_integration(tmp_path: Path) -> None:
+    _make_manifest_project(tmp_path, ("auth",))
+
+    with pytest.raises(ValueError, match=r"Run `pyarch add integration redis` first"):
+        create_module("tasks", start=tmp_path, cached=True)
+
+    assert not (tmp_path / "app" / "services" / "tasks.py").exists()
+
+
+def test_create_module_cached_records_module_in_manifest(tmp_path: Path) -> None:
+    _make_manifest_project(tmp_path, ("redis",))
+
+    create_module("tasks", start=tmp_path, cached=True)
+    create_module("notes", start=tmp_path)
+
+    manifest = load_manifest(tmp_path)
+    assert manifest.state.modules == ["tasks", "notes"]
+    assert manifest.state.cached_modules == ["tasks"]

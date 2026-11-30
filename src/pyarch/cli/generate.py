@@ -18,11 +18,18 @@ def generate_module(
             help="Protect generated routes with the auth integration.",
         ),
     ] = False,
+    cached: Annotated[
+        bool,
+        typer.Option(
+            "--cache",
+            help="Cache single-item reads in Redis (requires the redis integration).",
+        ),
+    ] = False,
 ) -> None:
     """Generate a CRUD module using the project's manifest."""
 
     project_root, created_files = execute_or_exit(
-        lambda: create_module(module_name, protected=protected)
+        lambda: create_module(module_name, protected=protected, cached=cached)
     )
 
     console.print(

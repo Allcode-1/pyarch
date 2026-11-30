@@ -109,6 +109,7 @@ def load_manifest(project_dir: Path) -> ProjectManifest:
             state=ProjectState(
                 modules=require_string_list(state_data, "modules"),
                 integrations=require_string_list(state_data, "integrations"),
+                cached_modules=optional_string_list(state_data, "cached_modules"),
             ),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -154,6 +155,7 @@ def save_manifest(project_dir: Path, manifest: ProjectManifest) -> Path:
     state = table()
     state.add("modules", manifest.state.modules)
     state.add("integrations", manifest.state.integrations)
+    state.add("cached_modules", manifest.state.cached_modules)
     doc.add("state", state)
 
     temporary_path.write_text(dumps(doc), encoding="utf-8")
@@ -185,6 +187,15 @@ def optional_compose_services(raw: dict[str, Any]) -> ComposeServices:
 
 def require_string_list(data: dict[str, Any], key: str) -> list[str]:
     value = data[key]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ManifestError(f"{key!r} must be an array of strings")
+    return list(value)
+
+
+def optional_string_list(data: dict[str, Any], key: str) -> list[str]:
+    value = data.get(key)
+    if value is None:
+        return []
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ManifestError(f"{key!r} must be an array of strings")
     return list(value)

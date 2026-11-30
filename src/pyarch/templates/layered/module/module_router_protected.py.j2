@@ -6,6 +6,9 @@ from sqlalchemy.orm import Session
 from {{ app_package }}.auth.dependencies import get_current_active_user
 from {{ app_package }}.db.session import get_db
 from {{ app_package }}.dependencies.pagination import Pagination, get_pagination
+{% if cached %}
+from {{ app_package }}.infra.redis.cache import Cache, get_cache
+{% endif %}
 from {{ app_package }}.models.user import User
 from {{ app_package }}.schemas.{{ module_name }} import (
     {{ model_name }}Create,
@@ -18,6 +21,9 @@ router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_active_user)]
 PaginationDep = Annotated[Pagination, Depends(get_pagination)]
+{% if cached %}
+CacheDep = Annotated[Cache, Depends(get_cache)]
+{% endif %}
 
 
 @router.post(
@@ -29,8 +35,11 @@ def add_{{ module_name }}_router(
     payload: {{ model_name }}Create,
     user: CurrentUser,
     db: DbSession,
+{% if cached %}
+    cache: CacheDep,
+{% endif %}
 ):
-    return {{ model_name }}Service(db).create(payload)
+    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).create(payload)
 
 
 @router.get("/", response_model=list[{{ model_name }}Read])
@@ -38,8 +47,11 @@ def get_{{ resource_name }}_router(
     user: CurrentUser,
     db: DbSession,
     pagination: PaginationDep,
+{% if cached %}
+    cache: CacheDep,
+{% endif %}
 ):
-    return {{ model_name }}Service(db).list(pagination.limit, pagination.offset)
+    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).list(pagination.limit, pagination.offset)
 
 
 @router.get("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
@@ -47,8 +59,11 @@ def get_{{ module_name }}_router(
     {{ module_name }}_id: int,
     user: CurrentUser,
     db: DbSession,
+{% if cached %}
+    cache: CacheDep,
+{% endif %}
 ):
-    return {{ model_name }}Service(db).get({{ module_name }}_id)
+    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).get({{ module_name }}_id)
 
 
 @router.patch("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
@@ -57,8 +72,11 @@ def update_{{ module_name }}_router(
     payload: {{ model_name }}Update,
     user: CurrentUser,
     db: DbSession,
+{% if cached %}
+    cache: CacheDep,
+{% endif %}
 ):
-    return {{ model_name }}Service(db).update(payload, {{ module_name }}_id)
+    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).update(payload, {{ module_name }}_id)
 
 
 @router.delete(
@@ -69,5 +87,8 @@ def delete_{{ module_name }}_router(
     {{ module_name }}_id: int,
     user: CurrentUser,
     db: DbSession,
+{% if cached %}
+    cache: CacheDep,
+{% endif %}
 ):
-    return {{ model_name }}Service(db).delete({{ module_name }}_id)
+    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).delete({{ module_name }}_id)

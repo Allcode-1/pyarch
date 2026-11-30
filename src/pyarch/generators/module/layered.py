@@ -24,6 +24,7 @@ def create_layered_module(
     database: DatabaseEngine | str = DatabaseEngine.POSTGRES,
     *,
     protected: bool = False,
+    cached: bool = False,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> tuple[Path, ...]:
 
@@ -86,6 +87,7 @@ def create_layered_module(
         "resource_name": resource_name,
         "table_name": resource_name,
         "id_type": "int",
+        "cached": cached,
     }
 
     created_files = tuple(

@@ -25,6 +25,7 @@ RENDER_CONTEXT = {
     "resource_name": "tasks",
     "table_name": "tasks",
     "id_type": "int",
+    "cached": False,
 }
 
 PROJECT_BASE_TEMPLATES = (
@@ -59,7 +60,16 @@ MODULE_TEMPLATE_CONTEXT = {
     "resource_name": "tasks",
     "table_name": "tasks",
     "id_type": "int",
+    "cached": False,
 }
+
+CACHED_MODULE_TEMPLATES = (
+    "layered/module/module_service.py.j2",
+    "layered/module/module_router.py.j2",
+    "layered/module/module_router_protected.py.j2",
+    "layered/module/module_test.py.j2",
+    "layered/module/module_test_protected.py.j2",
+)
 
 ALL_PYTHON_TEMPLATES = (
     "project/base/conftest.py.j2",
@@ -89,6 +99,75 @@ def test_python_templates_render_to_valid_python() -> None:
     for template_name in ALL_PYTHON_TEMPLATES:
         source = render_template(template_name, **RENDER_CONTEXT)
         compile(source, template_name, "exec")
+
+
+def test_cached_module_templates_render_to_valid_python() -> None:
+    for template_name in CACHED_MODULE_TEMPLATES:
+        source = render_template(template_name, **{**RENDER_CONTEXT, "cached": True})
+        compile(source, template_name, "exec")
+        assert "from backend.infra.redis.cache import" in source
+
+
+def test_cached_module_templates_are_format_stable(tmp_path: Path) -> None:
+    for template_name in CACHED_MODULE_TEMPLATES:
+        source = render_template(template_name, **{**RENDER_CONTEXT, "cached": True})
+        file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+        file_path.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "ruff", "format", "--check", str(file_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"{template_name}: {result.stdout}{result.stderr}"
+        )
+
+
+def test_cached_service_and_routers_use_cache_aside() -> None:
+    service = render_template(
+        "layered/module/module_service.py.j2", **{**RENDER_CONTEXT, "cached": True}
+    )
+    assert 'CACHE_NAMESPACE = "tasks"' in service
+    assert "def __init__(self, db: Session, cache: Cache):" in service
+    assert "def get(self, tasks_id: int) -> TaskRead:" in service
+    assert "TaskRead.model_validate_json(cached)" in service
+    assert "self.cache.set(key, result.model_dump_json())" in service
+    assert "self.cache.delete(cache_key(CACHE_NAMESPACE, tasks_id))" in service
+    assert "self.db.commit()\n        self.cache.delete" in service
+
+    for router_name in (
+        "layered/module/module_router.py.j2",
+        "layered/module/module_router_protected.py.j2",
+    ):
+        router = render_template(router_name, **{**RENDER_CONTEXT, "cached": True})
+        assert "from backend.infra.redis.cache import Cache, get_cache" in router, (
+            router_name
+        )
+        assert "CacheDep = Annotated[Cache, Depends(get_cache)]" in router, router_name
+        assert "TaskService(db, cache)" in router, router_name
+
+    for test_name in (
+        "layered/module/module_test.py.j2",
+        "layered/module/module_test_protected.py.j2",
+    ):
+        test_source = render_template(test_name, **{**RENDER_CONTEXT, "cached": True})
+        assert "def test_tasks_get_is_cached(client, fake_cache):" in test_source, (
+            test_name
+        )
+        assert "cache_key(" in test_source, test_name
+
+    plain_service = render_template(
+        "layered/module/module_service.py.j2", **RENDER_CONTEXT
+    )
+    assert "cache" not in plain_service
+    plain_test = render_template("layered/module/module_test.py.j2", **RENDER_CONTEXT)
+    assert "fake_cache" not in plain_test
+    protected_test = render_template(
+        "layered/module/module_test_protected.py.j2", **RENDER_CONTEXT
+    )
+    assert "fake_cache" not in protected_test
+    assert "from backend.infra.redis.cache" not in protected_test
 
 
 def test_project_templates_have_no_app_package_leftovers() -> None:

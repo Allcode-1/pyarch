@@ -34,6 +34,14 @@ def test_generated_project_supports_module_and_auth_workflow(
         start=project_dir,
         protected=True,
     )
+    _, redis_files = add_integration("redis", start=project_dir)
+    _, cached_module_files = create_module("books", start=project_dir, cached=True)
+    _, cached_protected_files = create_module(
+        "drafts",
+        start=project_dir,
+        protected=True,
+        cached=True,
+    )
 
     manifest = load_manifest(project_dir)
     app_dir = project_dir / paths.application
@@ -42,8 +50,19 @@ def test_generated_project_supports_module_and_auth_workflow(
     assert all(file_path.is_file() for file_path in module_files)
     assert all(file_path.is_file() for file_path in auth_files)
     assert all(file_path.is_file() for file_path in protected_module_files)
-    assert manifest.state.modules == ["tasks", "notes"]
-    assert manifest.state.integrations == ["auth"]
+    assert all(file_path.is_file() for file_path in redis_files)
+    assert all(file_path.is_file() for file_path in cached_module_files)
+    assert all(file_path.is_file() for file_path in cached_protected_files)
+    assert manifest.state.modules == ["tasks", "notes", "books", "drafts"]
+    assert manifest.state.integrations == ["auth", "redis"]
+    assert manifest.state.cached_modules == ["books", "drafts"]
+    assert (app_dir / "infra" / "redis" / "cache.py").is_file()
+    assert "self.cache" not in (app_dir / "services" / "tasks.py").read_text(
+        encoding="utf-8"
+    )
+    assert "cache_key" in (app_dir / "services" / "books.py").read_text(
+        encoding="utf-8"
+    )
     assert not (project_dir / "docker-compose.yml").exists()
     assert not (project_dir / "Dockerfile").exists()
     assert (project_dir / paths.tests / "test_tasks.py").is_file()
@@ -62,6 +81,7 @@ def test_generated_project_supports_module_and_auth_workflow(
     commands = (
         ("ruff", "check", paths.application, paths.tests),
         ("ruff", "format", "--check", paths.application, paths.tests),
+        ("mypy", paths.application),
         ("pytest",),
     )
     for command in commands:

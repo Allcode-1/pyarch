@@ -80,6 +80,7 @@ def _validate_relative_dir(name: str, value: str) -> None:
 class ProjectState:
     modules: list[str] = field(default_factory=list)
     integrations: list[str] = field(default_factory=list)
+    cached_modules: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
