@@ -11,7 +11,7 @@ class Base(DeclarativeBase):
 
 
 engine = create_engine(
-    settings.database_url,
+    settings.database.url,
     echo=False,
 {% if database == "sqlite" %}
     connect_args={"check_same_thread": False},
