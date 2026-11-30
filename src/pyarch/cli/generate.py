@@ -2,7 +2,14 @@ from typing import Annotated
 
 import typer
 
-from pyarch.cli.common import console, execute_or_exit
+from pyarch.cli.common import (
+    DiffOption,
+    DryRunOption,
+    console,
+    ensure_diff_with_dry_run,
+    execute_or_exit,
+    run_dry_or_exit,
+)
 from pyarch.services.create_module import create_module
 
 app = typer.Typer(no_args_is_help=True)
@@ -25,8 +32,20 @@ def generate_module(
             help="Cache single-item reads in Redis (requires the redis integration).",
         ),
     ] = False,
+    dry_run: DryRunOption = False,
+    show_diff: DiffOption = False,
 ) -> None:
     """Generate a CRUD module using the project's manifest."""
+
+    ensure_diff_with_dry_run(show_diff, dry_run)
+    if dry_run:
+        run_dry_or_exit(
+            lambda root: create_module(
+                module_name, start=root, protected=protected, cached=cached
+            ),
+            show_diff=show_diff,
+        )
+        return
 
     project_root, created_files = execute_or_exit(
         lambda: create_module(module_name, protected=protected, cached=cached)

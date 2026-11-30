@@ -49,3 +49,17 @@ def test_generate_module_cache_reports_missing_redis(
     assert result.exit_code == 1
     output = " ".join(result.output.split())
     assert "Run `pyarch add integration redis` first." in output
+
+
+def test_generate_module_diff_requires_dry_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_create_module(*args: object, **kwargs: object) -> None:
+        raise AssertionError("module generation must not start")
+
+    monkeypatch.setattr(generate, "create_module", fail_create_module)
+
+    result = runner.invoke(app, ["generate", "module", "tasks", "--diff"])
+
+    assert result.exit_code == 1
+    assert "--diff" in result.output
