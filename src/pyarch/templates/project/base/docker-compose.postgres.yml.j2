@@ -20,6 +20,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # pyarch:api-environment
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
@@ -39,6 +40,7 @@ services:
       start_period: 20s
       start_interval: 1s
     restart: unless-stopped
+  # pyarch:compose-services
 
 volumes:
   postgres_data:

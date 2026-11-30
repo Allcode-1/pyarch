@@ -3,7 +3,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseEngine, ProjectManifest, ProjectPaths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
@@ -26,6 +26,7 @@ from pyarch.generators.common.source_edit import (
     insert_import,
     insert_statement,
 )
+from pyarch.generators.integration.spec import IntegrationSpec
 from pyarch.generators.module.layered import ensure_layered_project, register_model
 
 AUTH_INTEGRATION_NAME = "auth"
@@ -202,3 +203,64 @@ def register_auth_router(main_router: Path, *, app_package: str) -> None:
 def append_auth_env(env_file: Path) -> Path:
     append_text_once(env_file, AUTH_ENV_MARKER, AUTH_ENV_BLOCK)
     return env_file
+
+
+def auth_tracked_files(
+    project_dir: Path,
+    manifest: ProjectManifest,
+) -> tuple[Path, ...]:
+    """Files the auth integration creates or edits (snapshotted for rollback)."""
+
+    app_path = project_dir / manifest.paths.application
+    auth_path = app_path / "auth"
+    certs_path = project_dir / "certs"
+    return (
+        auth_path / "__init__.py",
+        auth_path / "config.py",
+        auth_path / "dependencies.py",
+        auth_path / "routes.py",
+        auth_path / "schemas.py",
+        auth_path / "service.py",
+        auth_path / "tokens.py",
+        auth_path / "utils.py",
+        app_path / "models" / "user.py",
+        app_path / "models" / "refresh_session.py",
+        project_dir / manifest.paths.tests / "helpers.py",
+        project_dir / manifest.paths.tests / "test_auth.py",
+        app_path / "core" / "config.py",
+        certs_path / "private.pem",
+        certs_path / "public.pem",
+        app_path / "models" / "__init__.py",
+        app_path / "api" / "v1" / "router.py",
+        project_dir / ".env.example",
+        project_dir / ".env",
+        project_dir / ".gitignore",
+        project_dir / "pyproject.toml",
+        project_dir / "uv.lock",
+    )
+
+
+def auth_tracked_dirs(
+    project_dir: Path,
+    manifest: ProjectManifest,
+) -> tuple[Path, ...]:
+    """Directories auth owns and rollback removes when it created them."""
+
+    app_path = project_dir / manifest.paths.application
+    return (app_path / "auth", project_dir / "certs")
+
+
+def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, ...]:
+    return create_auth_integration(
+        project_dir,
+        manifest.database.engine,
+        paths=manifest.paths,
+    )
+
+
+AUTH_SPEC = IntegrationSpec(
+    name=AUTH_INTEGRATION_NAME,
+    tracked_files=auth_tracked_files,
+    tracked_dirs=auth_tracked_dirs,
+    generate=_generate_auth,
+)

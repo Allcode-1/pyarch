@@ -1,0 +1,8 @@
+from pydantic import BaseModel
+
+
+class RedisSettings(BaseModel):
+    url: str = "redis://localhost:6379/0"
+    key_prefix: str = {{ project_name | tojson }}
+    ttl_seconds: int = 300
+    socket_timeout_seconds: float = 0.5
