@@ -43,7 +43,7 @@ def add_{{ module_name }}_router(
 
 
 @router.get("/", response_model=list[{{ model_name }}Read])
-def get_{{ resource_name }}_router(
+def list_{{ resource_name }}_router(
     user: CurrentUser,
     db: DbSession,
     pagination: PaginationDep,

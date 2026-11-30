@@ -50,6 +50,31 @@ def test_module_name_derivations(
     assert pluralize_identifier(module_name) == expected_resource
 
 
+@pytest.mark.parametrize(
+    ("module_name", "expected_resource"),
+    (
+        ("book", "books"),
+        ("books", "books"),
+        ("blog_posts", "blog_posts"),
+        ("categories", "categories"),
+        ("status", "statuses"),
+        ("address", "addresses"),
+        ("alias", "aliases"),
+        ("person", "people"),
+        ("people", "people"),
+        ("user_child", "user_children"),
+        ("news", "news"),
+        ("metadata", "metadata"),
+        ("key", "keys"),
+    ),
+)
+def test_pluralize_identifier_does_not_pluralize_twice(
+    module_name: str,
+    expected_resource: str,
+) -> None:
+    assert pluralize_identifier(module_name) == expected_resource
+
+
 def _make_layered_skeleton(project_dir: Path, paths: ProjectPaths) -> tuple[Path, Path]:
     app_dir = project_dir / paths.application
     models_init = app_dir / "models" / "__init__.py"
