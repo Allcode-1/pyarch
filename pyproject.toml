@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.scripts]
-pyarch = "pyarch.cli.app:app"
+pyarch = "pyarch.main:main"
 
 [project.urls]
 Homepage = "https://github.com/Allcode-1/PyArch"
