@@ -6,7 +6,7 @@
 ![Typer](https://img.shields.io/badge/Typer-CLI-purple)
 ![Jinja2](https://img.shields.io/badge/Jinja2-templates-orange)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Status](https://img.shields.io/badge/status-v0.3.0-blue)
+![Status](https://img.shields.io/badge/status-v0.4.0-blue)
 
 PyArch is a CLI for creating and extending Layered FastAPI projects. It sets up
 the application structure, database, tests and Alembic, then lets you add CRUD
@@ -37,25 +37,20 @@ ready to change.
 - Project-aware generation through `pyarch.toml`
 - Atomic project creation and rollback for failed extensions
 
-## v0.3.0 Highlights
+## v0.4.0 Highlights
 
-- `ruff` and `mypy` moved to dev dependencies, keeping the installed CLI lean
-- Auth settings live in `app/auth/config.py` and are registered in
-  `app/core/config.py` instead of overwriting the core config file
-- Registration works without `# pyarch:*` markers: when a marker is missing
-  (older projects or user edits), PyArch finds the insertion point in the
-  Python syntax tree, so no manual edits are needed
-- Password policy for auth users: at least 8 characters with uppercase,
-  lowercase, digit and special characters, limited to 72 bytes
-- Refresh-token reuse detection revokes the whole token family
-- Configurable application, tests and migrations directories
-  (`--app-dir`, `--tests-dir`, `--migrations-dir`), honored by every generator
-- `pyarch db upgrade` restarts only the API service, waits until it is healthy,
-  and detects Compose service names automatically
-- Zero manual setup: `.env` is created with working local defaults, host ports
-  are configurable via `POSTGRES_PORT` / `API_PORT`, the test database is
-  created automatically, and the project is pinned to Python 3.13 to match the
-  Docker image and CI
+- Redis integration: `pyarch add integration redis` adds the client, settings,
+  cache helpers, a Compose service and a `fakeredis` test fixture
+- Opt-in cache-aside for CRUD modules: `pyarch generate module <name> --cache`
+  caches single-item reads and invalidates them after update and delete; Redis
+  outages fall back to the database instead of failing requests
+- The generated `core/config.py` is split into settings sections
+  (`settings.database.url`, `settings.pagination`, integration sections)
+- Integrations are described by a shared registry used by auth and Redis
+- `--dry-run` and `--diff` for `generate module` and `add integration` preview
+  file changes and dependency commands without touching the project
+- Already plural module names are no longer pluralized twice
+  (`books` → `/books`, not `/bookses`)
 
 ## Quick Start
 
@@ -117,6 +112,13 @@ removed. `generate module` and `add integration` track every affected file and
 restore the previous state if a generation step fails, including the manifest
 and dependency files.
 
+`generate module` and `add integration` accept `--dry-run`: the command runs on
+a temporary copy of the project and prints the files it would create or modify
+plus the dependency commands it would run (`uv add ...`). Nothing is written to
+the project and no commands are executed; validation errors are reported exactly
+as in a real run. Add `--diff` to print the full unified diff. `pyarch init`
+has no dry-run mode: it only creates a new directory.
+
 Open `http://127.0.0.1:8000/docs` to use the generated Swagger UI.
 
 You can now extend the project:
@@ -125,12 +127,15 @@ You can now extend the project:
 pyarch generate module user
 pyarch add integration auth
 pyarch generate module task --protected
+pyarch add integration redis
+pyarch generate module note --cache
 pyarch info
 ```
 
-Module names must be singular identifiers. PyArch derives the plural table and
-route names from them: use `user` to generate `/users` and the `users` table,
-not `users`.
+Module names should be singular identifiers. PyArch derives the plural table and
+route names from them: `user` generates `/users` and the `users` table. Names
+that already look plural (`books`, `people`, `news`) are kept as-is instead of
+being pluralized twice.
 
 ## What Gets Generated
 
@@ -166,6 +171,46 @@ Each generated CRUD module adds:
 - CRUD tests;
 - model and router registration in the existing application.
 
+Integrations add their infrastructure under `app/infra/` (for example
+`app/infra/redis/`) only when they are enabled; `app/db/` stays the base
+database layer and auth keeps living in `app/auth/`.
+
+## Settings
+
+`app/core/config.py` groups settings by section instead of keeping one flat
+class: `settings.database.url`, `settings.pagination.default_limit`,
+`settings.auth_jwt.*`, `settings.redis.*`. The database URL is still read from
+`DATABASE_URL`; integration sections use the nested `__` delimiter, e.g.
+`AUTH_JWT__ALGORITHM` or `REDIS__URL`.
+
+## Redis Cache
+
+`pyarch add integration redis` installs `redis` (and `fakeredis` as a dev
+dependency), generates `app/infra/redis/{config,cache}.py`, registers
+`RedisSettings` in `Settings`, adds `REDIS__URL` to `.env.example`/`.env` and,
+for PostgreSQL projects, a `redis` service to `docker-compose.yml` with
+`REDIS__URL=redis://redis:6379/0` for the API container. Generated tests replace
+the cache with an in-memory `fakeredis` instance through an autouse fixture.
+
+`pyarch generate module <name> --cache` (requires the redis integration,
+combinable with `--protected`) generates a cache-aside service:
+
+- `GET /<items>/{id}` reads `<prefix>:<module>:<id>` from Redis and falls back
+  to the database on a miss, then stores the response schema as JSON with the
+  configured TTL (`REDIS__TTL_SECONDS`, 300 by default);
+- `PATCH` and `DELETE` invalidate the key after a successful commit;
+  `404` responses are never cached;
+- an entry that no longer matches the response schema (for example after a
+  schema change) is dropped and reloaded from the database;
+- Redis errors never fail a request: reads and writes degrade to a cache miss
+  and are logged, failed invalidations are logged as errors.
+
+Known limits: list endpoints are not cached; a read that loads a row before a
+concurrent update commits can store the old value after the invalidation, so
+it stays cached until the TTL expires; data changed outside the generated
+service is not invalidated; caching can not yet be enabled for an already
+generated module.
+
 ## Commands
 
 | Command                                     | Description                                      |
@@ -176,6 +221,10 @@ Each generated CRUD module adds:
 | `pyarch generate module <singular-name>`    | Add a CRUD module to the current project         |
 | `pyarch add integration auth`               | Add JWT authentication and user management       |
 | `pyarch generate module <singular-name> --protected` | Generate protected CRUD routes           |
+| `pyarch add integration redis`              | Add Redis client, settings and cache helpers     |
+| `pyarch generate module <singular-name> --cache` | Cache single-item reads in Redis            |
+| `pyarch generate module <singular-name> --dry-run [--diff]` | Preview module changes without writing |
+| `pyarch add integration <name> --dry-run [--diff]` | Preview integration changes without writing |
 | `pyarch info`                               | Show the current project configuration           |
 | `pyarch --help`                             | Show CLI help                                    |
 
@@ -296,7 +345,16 @@ instead of producing incomplete files.
 
 ## Roadmap
 
-### v0.3.0 (current)
+### v0.4.0 (current)
+
+- Redis integration foundation (`pyarch add integration redis`);
+- opt-in cache-aside generation for CRUD modules (`--cache`);
+- sectioned settings classes in the generated `core/config.py`;
+- integration registry shared by auth and Redis;
+- dry-run mode for `generate module` and `add integration` (`--dry-run`, `--diff`);
+- no double pluralization of plural module names.
+
+### v0.3.0
 
 - dev-only linting and type-checking dependencies for the CLI itself;
 - auth settings registration that preserves the core config;
@@ -319,12 +377,6 @@ instead of producing incomplete files.
 - PostgreSQL Compose template and SQLite local setup;
 - self-test suite and generated-project integration coverage.
 
-### v0.4
-
-- Redis integration foundation;
-- opt-in cache-aside generation for CRUD modules;
-- dry-run mode.
-
 ### Later
 
 - scheduler integration;
@@ -334,6 +386,6 @@ instead of producing incomplete files.
 
 ## Status
 
-PyArch v0.3.0 is an early alpha release. The main workflow is usable, but
+PyArch v0.4.0 is an early alpha release. The main workflow is usable, but
 commands, templates, generated code and the manifest may still change before a
 stable release.
