@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pyarch.config.models import DatabaseEngine
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration.auth import register_auth_settings
 from pyarch.generators.module.layered import register_model, register_router
@@ -278,7 +279,7 @@ def test_postgres_compose_and_dockerignore_are_generated(
 
 
 def test_generated_ci_runs_only_lint_and_tests(tmp_path: Path) -> None:
-    create_ci_workflow(tmp_path)
+    create_ci_workflow(tmp_path, DatabaseEngine.SQLITE)
 
     workflow = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
@@ -290,3 +291,22 @@ def test_generated_ci_runs_only_lint_and_tests(tmp_path: Path) -> None:
     assert "uv run pytest" in workflow
     assert "mypy" not in workflow
     assert "uv build" not in workflow
+    assert "DATABASE_URL: sqlite:///./app.db" in workflow
+    assert "TEST_DATABASE_URL: sqlite:///./app_test.db" in workflow
+    assert "services:" not in workflow
+    assert "hashFiles('app/auth/config.py')" in workflow
+
+
+def test_generated_postgres_ci_starts_database_service(tmp_path: Path) -> None:
+    create_ci_workflow(tmp_path, DatabaseEngine.POSTGRES)
+
+    workflow = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "image: postgres:17-alpine" in workflow
+    assert "- 5432:5432" in workflow
+    assert (
+        "TEST_DATABASE_URL: "
+        "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/app_test"
+    ) in workflow

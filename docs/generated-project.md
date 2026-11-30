@@ -16,7 +16,7 @@ my_project/
 │   └── main.py
 ├── tests/
 ├── alembic/
-├── .github/workflows/  # lint and tests
+├── .github/workflows/  # lint and tests, PostgreSQL service for postgres projects
 ├── Dockerfile          # PostgreSQL projects
 ├── docker-compose.yml  # PostgreSQL projects
 ├── .env                # local defaults, git-ignored

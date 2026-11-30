@@ -55,7 +55,7 @@ def create_base_dir(
         create_docker_compose(project_dir)
 
     create_ruff_config(project_dir, paths=paths)
-    create_ci_workflow(project_dir, paths=paths)
+    create_ci_workflow(project_dir, database, paths=paths)
 
     # docs
     create_docs_dir(project_dir)
@@ -111,6 +111,7 @@ def create_ruff_config(
 
 def create_ci_workflow(
     project_dir: Path,
+    database: DatabaseEngine,
     *,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> None:
@@ -120,6 +121,7 @@ def create_ci_workflow(
         app_package=paths.application,
         tests_dir=paths.tests,
         python_version=PROJECT_PYTHON_VERSION,
+        database=database.value,
     )
 
 
