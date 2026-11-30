@@ -6,6 +6,7 @@ from typing import Annotated, Never
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from pyarch.services.dry_run import ChangeKind, DryRunReport, dry_run
 
@@ -71,15 +72,14 @@ def execute_or_exit[ResultT](action: Callable[[], ResultT]) -> ResultT:
     try:
         return action()
     except (
-        FileExistsError,
-        FileNotFoundError,
+        OSError,
         NotImplementedError,
         subprocess.CalledProcessError,
         ValueError,
     ) as error:
-        abort(str(error))
+        abort("\n".join((str(error), *getattr(error, "__notes__", ()))))
 
 
 def abort(message: str) -> Never:
-    console.print(f"[bold red]Error:[/bold red] {message}")
+    console.print(f"[bold red]Error:[/bold red] {escape(message)}")
     raise typer.Exit(code=1)

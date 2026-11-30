@@ -60,13 +60,12 @@ def rollback_file_changes(
 
     try:
         yield
-    except BaseException:
+    except BaseException as error:
         for file_path, content in snapshots.items():
-            if content is None:
-                file_path.unlink(missing_ok=True)
-            else:
-                file_path.parent.mkdir(parents=True, exist_ok=True)
-                file_path.write_bytes(content)
+            try:
+                _restore_file(file_path, content)
+            except OSError as restore_error:
+                error.add_note(f"Could not restore {file_path}: {restore_error}")
 
         for directory in sorted(
             created_directories, key=lambda path: len(path.parts), reverse=True
@@ -77,3 +76,15 @@ def rollback_file_changes(
                 pass
 
         raise
+
+
+def _restore_file(file_path: Path, content: bytes | None) -> None:
+    """Bring ``file_path`` back to its snapshot, touching it only if it changed."""
+
+    if content is None:
+        file_path.unlink(missing_ok=True)
+        return
+    if file_path.is_file() and file_path.read_bytes() == content:
+        return
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(content)
