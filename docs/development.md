@@ -13,12 +13,12 @@ Install the checkout as an editable CLI tool:
 uv tool install --editable .
 ```
 
-Checks to run before a pull request:
+Run the GitHub Actions checks locally with Python 3.13, in workflow order:
 
 ```bash
-uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+uv run pytest
 uv run mypy src tests
 uv build
 ```

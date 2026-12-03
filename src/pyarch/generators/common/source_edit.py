@@ -41,9 +41,9 @@ def insert_import(path: Path, line: str, *, marker: str) -> bool:
         ]
         docstring = _module_docstring(tree)
         if imports:
-            _insert_block(lines, imports[-1].end_lineno, [entry])
+            _insert_block(lines, _end_line(imports[-1]), [entry])
         elif docstring is not None:
-            end = docstring.end_lineno
+            end = _end_line(docstring)
             j = end
             while j < len(lines) and not lines[j].strip():
                 j += 1
@@ -83,7 +83,7 @@ def insert_class_body_line(
                 "add a marker or reformat the class before inserting a line"
             )
         indent = _leading_whitespace(lines[first.lineno - 1])
-        body_end = max(statement.end_lineno for statement in body)
+        body_end = max(_end_line(statement) for statement in body)
         last = body[-1]
         needs_gap = isinstance(
             last, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -168,11 +168,14 @@ def _write_lines(path: Path, lines: Sequence[str], newline: str) -> None:
     path.write_bytes((newline.join(lines) + newline).encode("utf-8"))
 
 
-def _insert_block(
-    lines: list[str], after_lineno: int | None, block: Sequence[str]
-) -> None:
-    index = len(lines) if after_lineno is None else after_lineno
-    lines[index:index] = block
+def _insert_block(lines: list[str], after_lineno: int, block: Sequence[str]) -> None:
+    lines[after_lineno:after_lineno] = block
+
+
+def _end_line(node: ast.stmt | ast.expr) -> int:
+    end = node.end_lineno
+    assert end is not None, "Parsed AST nodes have end positions"
+    return end
 
 
 def _insert_at_marker(lines: list[str], marker: str, block: Sequence[str]) -> bool:
@@ -261,17 +264,12 @@ def _add_list_item(lines: list[str], assign: ast.stmt, entry: str) -> None:
     assert isinstance(list_node, ast.List)
     element = entry if entry.endswith(",") else f"{entry},"
 
-    last_element_end = max((e.end_lineno for e in list_node.elts), default=0)
-    if (
-        list_node.lineno == list_node.end_lineno
-        or last_element_end >= list_node.end_lineno
-    ):
+    list_end = _end_line(list_node)
+    last = list_node.elts[-1] if list_node.elts else None
+    end = _end_line(last) if last is not None else 0
+    if list_node.lineno == list_end or end >= list_end:
         _explode_list(lines, assign, list_node, element)
-    elif list_node.elts:
-        last = max(
-            list_node.elts, key=lambda node: (node.end_lineno, node.end_col_offset)
-        )
-        end = last.end_lineno
+    elif last is not None:
         if _needs_comma(lines, last, list_node):
             text = lines[end - 1]
             lines[end - 1] = (
@@ -288,8 +286,9 @@ def _needs_comma(lines: Sequence[str], last: ast.expr, list_node: ast.List) -> b
     # Between the final element and the closing bracket only whitespace,
     # commas and comments can appear; without a comma the new item would
     # silently concatenate with the last string element.
-    segment = [lines[last.end_lineno - 1][last.end_col_offset :]]
-    segment.extend(lines[last.end_lineno : list_node.end_lineno - 1])
+    end = _end_line(last)
+    segment = [lines[end - 1][last.end_col_offset :]]
+    segment.extend(lines[end : _end_line(list_node) - 1])
     code = "".join(text.split("#", 1)[0] for text in segment)
     return "," not in code
 
@@ -302,7 +301,7 @@ def _explode_list(
 ) -> None:
     source = "\n".join(lines)
     first = lines[assign.lineno - 1]
-    bracket_line = lines[list_node.end_lineno - 1]
+    bracket_line = lines[_end_line(list_node) - 1]
     suffix = bracket_line[list_node.end_col_offset :]
     indent = _leading_whitespace(first)
     item_indent = f"{indent}    "
@@ -315,7 +314,7 @@ def _explode_list(
         items.append(f"{text.strip()},")
     items.append(element)
 
-    lines[assign.lineno - 1 : assign.end_lineno] = [
+    lines[assign.lineno - 1 : _end_line(assign)] = [
         f"{first[: list_node.col_offset]}[",
         *(f"{item_indent}{item}" for item in items),
         f"{indent}]{suffix}",

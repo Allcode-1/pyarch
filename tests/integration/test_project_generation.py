@@ -60,8 +60,10 @@ def test_create_project_publishes_completed_staging_directory(
     ) -> None:
         (project_dir / paths.application).mkdir()
         (project_dir / paths.application / "main.py").touch()
-        (project_dir / paths.migrations).mkdir()
-        (project_dir / paths.migrations / "env.py").touch()
+        migrations = paths.migrations
+        assert migrations is not None
+        (project_dir / migrations).mkdir()
+        (project_dir / migrations / "env.py").touch()
 
     def create_readme_file(
         project_dir: Path,
