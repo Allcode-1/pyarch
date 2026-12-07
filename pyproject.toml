@@ -46,3 +46,10 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.16.1",
 ]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not e2e'"
+markers = [
+    "e2e: end-to-end runs of the real CLI; deselected by default, run with `-m e2e`",
+    "docker: needs a running Docker daemon (skipped when unavailable)",
+]
