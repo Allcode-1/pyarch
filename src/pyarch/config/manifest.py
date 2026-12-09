@@ -110,6 +110,7 @@ def load_manifest(project_dir: Path) -> ProjectManifest:
                 modules=require_string_list(state_data, "modules"),
                 integrations=require_string_list(state_data, "integrations"),
                 cached_modules=optional_string_list(state_data, "cached_modules"),
+                protected_modules=optional_string_list(state_data, "protected_modules"),
             ),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -156,6 +157,7 @@ def save_manifest(project_dir: Path, manifest: ProjectManifest) -> Path:
     state.add("modules", manifest.state.modules)
     state.add("integrations", manifest.state.integrations)
     state.add("cached_modules", manifest.state.cached_modules)
+    state.add("protected_modules", manifest.state.protected_modules)
     doc.add("state", state)
 
     temporary_path.write_text(dumps(doc), encoding="utf-8")

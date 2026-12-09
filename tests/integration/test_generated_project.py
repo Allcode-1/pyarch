@@ -27,21 +27,23 @@ def test_generated_project_supports_module_and_auth_workflow(
     monkeypatch.chdir(tmp_path)
     project_dir = create_project("demo", DatabaseEngine.SQLITE, paths=paths)
 
-    _, module_files = create_module("tasks", start=project_dir)
+    module_files = create_module("tasks", start=project_dir).created_files
     _, auth_files = add_integration("auth", start=project_dir)
-    _, protected_module_files = create_module(
+    protected_module_files = create_module(
         "notes",
         start=project_dir,
         protected=True,
-    )
+    ).created_files
     _, redis_files = add_integration("redis", start=project_dir)
-    _, cached_module_files = create_module("books", start=project_dir, cached=True)
-    _, cached_protected_files = create_module(
+    cached_module_files = create_module(
+        "books", start=project_dir, cached=True
+    ).created_files
+    cached_protected_files = create_module(
         "drafts",
         start=project_dir,
         protected=True,
         cached=True,
-    )
+    ).created_files
 
     manifest = load_manifest(project_dir)
     app_dir = project_dir / paths.application
@@ -56,6 +58,7 @@ def test_generated_project_supports_module_and_auth_workflow(
     assert manifest.state.modules == ["tasks", "notes", "books", "drafts"]
     assert manifest.state.integrations == ["auth", "redis"]
     assert manifest.state.cached_modules == ["books", "drafts"]
+    assert manifest.state.protected_modules == ["notes", "drafts"]
     assert (app_dir / "infra" / "redis" / "cache.py").is_file()
     assert "self.cache" not in (app_dir / "services" / "tasks.py").read_text(
         encoding="utf-8"

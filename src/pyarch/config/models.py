@@ -81,6 +81,7 @@ class ProjectState:
     modules: list[str] = field(default_factory=list)
     integrations: list[str] = field(default_factory=list)
     cached_modules: list[str] = field(default_factory=list)
+    protected_modules: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)

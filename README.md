@@ -49,6 +49,9 @@ pyarch db init              # create and apply the initial migration
 docker compose up -d
 ```
 
+`pyarch init` without a project name asks for the name and database
+interactively. `pyarch --version` prints the installed version.
+
 Open `http://127.0.0.1:8000/docs` for Swagger UI.
 
 Add features as the project grows:
@@ -66,7 +69,7 @@ pyarch db upgrade -m "add books, orders, authors"
 
 | Command | Description |
 | --- | --- |
-| `pyarch init <name>` | Create a project |
+| `pyarch init [<name>]` | Create a project (asks for a name when omitted) |
 | `pyarch generate module <name>` | Add a CRUD module (`--protected`, `--cache`) |
 | `pyarch add integration <auth\|redis>` | Add an integration |
 | `pyarch db init` | Create and apply the initial migration |

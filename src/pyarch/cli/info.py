@@ -22,6 +22,8 @@ def show_info() -> None:
     table.add_row("Database", manifest.database.engine.value)
     table.add_row("DB access", manifest.database.access.value)
     table.add_row("Modules", ", ".join(manifest.state.modules) or "none")
+    table.add_row("Protected", ", ".join(manifest.state.protected_modules) or "none")
+    table.add_row("Cached", ", ".join(manifest.state.cached_modules) or "none")
     table.add_row(
         "Integrations",
         ", ".join(manifest.state.integrations) or "none",

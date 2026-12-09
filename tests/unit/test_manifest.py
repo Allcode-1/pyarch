@@ -19,6 +19,7 @@ def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
     manifest.state.modules.append("tasks")
     manifest.state.integrations.append("auth")
     manifest.state.cached_modules.append("tasks")
+    manifest.state.protected_modules.append("tasks")
     save_manifest(project_dir, manifest)
 
     nested_dir = project_dir / "app" / "api" / "v1"
@@ -32,6 +33,7 @@ def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
     assert loaded_manifest.state.modules == ["tasks"]
     assert loaded_manifest.state.integrations == ["auth"]
     assert loaded_manifest.state.cached_modules == ["tasks"]
+    assert loaded_manifest.state.protected_modules == ["tasks"]
     assert loaded_manifest.paths == ProjectPaths()
 
 
@@ -50,6 +52,39 @@ def test_manifest_without_cached_modules_key_loads_empty(tmp_path: Path) -> None
 
     assert "cached_modules" not in manifest_path.read_text(encoding="utf-8")
     assert loaded_manifest.state.cached_modules == []
+
+
+def test_legacy_manifest_without_protected_modules_key_loads_empty(
+    tmp_path: Path,
+) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    create_manifest(project_dir, "project", DatabaseEngine.SQLITE)
+    manifest_path = project_dir / "pyarch.toml"
+    manifest_text = manifest_path.read_text(encoding="utf-8")
+    manifest_path.write_text(
+        manifest_text.replace("cached_modules = []\n", "", 1).replace(
+            "protected_modules = []\n", "", 1
+        ),
+        encoding="utf-8",
+    )
+
+    loaded_manifest = load_manifest(project_dir)
+
+    assert "protected_modules" not in manifest_path.read_text(encoding="utf-8")
+    assert loaded_manifest.state.cached_modules == []
+    assert loaded_manifest.state.protected_modules == []
+
+
+def test_load_manifest_rejects_non_list_protected_modules(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    manifest = create_manifest(project_dir, "project", DatabaseEngine.SQLITE)
+    manifest.state.protected_modules = ["tasks", 42]  # type: ignore[list-item]
+    save_manifest(project_dir, manifest)
+
+    with pytest.raises(ManifestError, match="'protected_modules' must be an array"):
+        load_manifest(project_dir)
 
 
 def test_load_manifest_rejects_non_list_cached_modules(tmp_path: Path) -> None:

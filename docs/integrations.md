@@ -43,6 +43,11 @@ Adds:
   unhealthy cache never blocks the API);
 - a test fixture that replaces Redis with in-memory `fakeredis`.
 
+After adding Redis, make the running application use it: on PostgreSQL projects
+run `pyarch db upgrade -m "add redis"` (it rebuilds the API service and starts
+Redis); on SQLite projects start a Redis server yourself
+(`docker run -d -p 6379:6379 redis:7-alpine`) and restart the app.
+
 ## Caching CRUD Modules
 
 ```bash
@@ -62,10 +67,23 @@ Requires the redis integration; can be combined with `--protected`.
   costs one connection timeout instead of one per request; invalidation is
   always attempted.
 
+Enable caching for a module that was already generated without `--cache`:
+
+```bash
+pyarch add cache author
+```
+
+The command rewrites the module's service, router and test files with the same
+content `pyarch generate module author --cache` would have produced, and
+records the module as cached in `pyarch.toml`. It only works while those files
+are exactly as they were generated: if you edited any of them, PyArch refuses
+to touch the module and lists the changed files, so wire the cache in by hand
+instead. Preview the rewrite with `pyarch add cache author --dry-run --diff`,
+and restart the application afterwards so the new code is picked up.
+
 Limits:
 
 - list endpoints are not cached;
 - a read that races with an update can store the old value until the TTL
   expires;
-- changes made outside the generated service do not invalidate the cache;
-- caching can not be enabled for an already generated module.
+- changes made outside the generated service do not invalidate the cache.

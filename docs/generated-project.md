@@ -85,7 +85,12 @@ migrations = "alembic"
 modules = ["book"]
 integrations = ["auth"]
 cached_modules = []
+protected_modules = []
 ```
+
+`modules` lists every generated module; `integrations` lists enabled
+integrations; `cached_modules` and `protected_modules` track modules generated
+with `--cache` and `--protected`.
 
 Commands read it instead of guessing from the file tree and update it after a
 successful change. Commit it with the rest of the project.

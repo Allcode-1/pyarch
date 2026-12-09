@@ -1,11 +1,41 @@
 import json
+import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pyarch.config.manifest import find_project_root, load_manifest
-from pyarch.config.models import ComposeServices, DatabaseEngine
+from pyarch.config.models import ComposeServices, DatabaseEngine, ProjectManifest
 from pyarch.generators.common.commands import run_command
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseResult:
+    """Outcome of a database lifecycle command, enough for the CLI to report it."""
+
+    project_root: Path
+    engine: DatabaseEngine
+    app_package: str
+    schema_changed: bool = True
+
+
+def ensure_docker_available() -> None:
+    """Fail early with an actionable error when Docker cannot serve the command."""
+
+    if shutil.which("docker") is None:
+        raise ValueError(
+            "Docker is not installed or not on PATH; install Docker Desktop "
+            "(or Docker Engine) to run database commands"
+        )
+    result = subprocess.run(
+        ("docker", "info"),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise ValueError("Docker is not running; start Docker Desktop and retry")
 
 
 def compose_service_map(project_root: Path) -> dict[str, Any]:
@@ -100,45 +130,72 @@ def _is_postgres_image(image: Any) -> bool:
     return image.rsplit("/", 1)[-1].startswith("postgres")
 
 
-def initialize_database(start: Path | None = None) -> Path:
-    """Create and apply the initial Alembic revision for a PostgreSQL project."""
+def initialize_database(start: Path | None = None) -> DatabaseResult:
+    """Create and apply the initial Alembic revision for the project."""
 
-    project_root, migrations_path = validate_database_project(start)
+    project_root, migrations_path, manifest = validate_database_project(start)
     versions_path = migrations_path / "versions"
     if any(versions_path.glob("*.py")):
         raise FileExistsError(
             "The project already has Alembic revisions; use 'pyarch db upgrade' instead"
         )
 
-    db_service = resolve_db_service(project_root)
-    run_command("docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root)
-    run_command(
-        "uv",
-        "run",
-        "alembic",
-        "revision",
-        "--autogenerate",
-        "-m",
-        "db init",
-        cwd=project_root,
-    )
-    run_command("uv", "run", "alembic", "upgrade", "head", cwd=project_root)
-    return project_root
+    if manifest.database.engine is DatabaseEngine.POSTGRES:
+        ensure_docker_available()
+        db_service = resolve_db_service(project_root)
+        run_command(
+            "docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root
+        )
+
+    autogenerate_and_apply(project_root, "db init")
+    return _result(project_root, manifest)
 
 
-def upgrade_database(message: str, start: Path | None = None) -> tuple[Path, bool]:
+def upgrade_database(message: str, start: Path | None = None) -> DatabaseResult:
+    """Generate and apply a schema revision for the project database."""
+
+    project_root, _migrations_path, manifest = validate_database_project(start)
+    normalized_message = validate_migration_message(message)
+
+    if manifest.database.engine is DatabaseEngine.SQLITE:
+        return upgrade_sqlite_database(project_root, manifest, normalized_message)
+    return upgrade_postgres_database(project_root, manifest, normalized_message)
+
+
+def upgrade_sqlite_database(
+    project_root: Path,
+    manifest: ProjectManifest,
+    message: str,
+) -> DatabaseResult:
+    """Generate and apply a schema revision against the SQLite file database."""
+
+    if not schema_changes_pending(project_root):
+        return _result(project_root, manifest, schema_changed=False)
+
+    autogenerate_and_apply(project_root, message)
+    return _result(project_root, manifest)
+
+
+def upgrade_postgres_database(
+    project_root: Path,
+    manifest: ProjectManifest,
+    message: str,
+) -> DatabaseResult:
     """Generate and apply a schema revision, restarting only the Compose API service."""
 
-    project_root, _migrations_path = validate_database_project(start)
-    normalized_message = validate_migration_message(message)
+    ensure_docker_available()
     api_service, db_service = resolve_compose_services(project_root)
 
     run_command("docker", "compose", "stop", api_service, cwd=project_root)
     run_command("docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root)
-    if not schema_changes_pending(project_root):
-        start_api_service(project_root, api_service)
-        return project_root, False
+    schema_changed = schema_changes_pending(project_root)
+    if schema_changed:
+        autogenerate_and_apply(project_root, message)
+    start_api_service(project_root, api_service)
+    return _result(project_root, manifest, schema_changed=schema_changed)
 
+
+def autogenerate_and_apply(project_root: Path, message: str) -> None:
     run_command(
         "uv",
         "run",
@@ -146,12 +203,24 @@ def upgrade_database(message: str, start: Path | None = None) -> tuple[Path, boo
         "revision",
         "--autogenerate",
         "-m",
-        normalized_message,
+        message,
         cwd=project_root,
     )
     run_command("uv", "run", "alembic", "upgrade", "head", cwd=project_root)
-    start_api_service(project_root, api_service)
-    return project_root, True
+
+
+def _result(
+    project_root: Path,
+    manifest: ProjectManifest,
+    *,
+    schema_changed: bool = True,
+) -> DatabaseResult:
+    return DatabaseResult(
+        project_root=project_root,
+        engine=manifest.database.engine,
+        app_package=manifest.paths.application,
+        schema_changed=schema_changed,
+    )
 
 
 def start_api_service(project_root: Path, api_service: str) -> None:
@@ -168,14 +237,11 @@ def start_api_service(project_root: Path, api_service: str) -> None:
     )
 
 
-def validate_database_project(start: Path | None = None) -> tuple[Path, Path]:
+def validate_database_project(
+    start: Path | None = None,
+) -> tuple[Path, Path, ProjectManifest]:
     project_root = find_project_root(start)
     manifest = load_manifest(project_root)
-
-    if manifest.database.engine is not DatabaseEngine.POSTGRES:
-        raise NotImplementedError(
-            "Database lifecycle commands currently support PostgreSQL projects only"
-        )
 
     if manifest.paths.migrations is None:
         raise ValueError(
@@ -184,21 +250,23 @@ def validate_database_project(start: Path | None = None) -> tuple[Path, Path]:
         )
 
     migrations_path = project_root / manifest.paths.migrations
-    required_paths = (
+    required_paths = [
         project_root / ".env",
-        project_root / "docker-compose.yml",
         # alembic.ini always lives at the project root.
         project_root / "alembic.ini",
         migrations_path / "env.py",
         migrations_path / "versions",
-    )
+    ]
+    if manifest.database.engine is DatabaseEngine.POSTGRES:
+        # Compose files back the Postgres containers the commands drive.
+        required_paths.insert(1, project_root / "docker-compose.yml")
     missing_paths = [path.name for path in required_paths if not path.exists()]
     if missing_paths:
         raise FileNotFoundError(
             "Database project setup is incomplete; missing: " + ", ".join(missing_paths)
         )
 
-    return project_root, migrations_path
+    return project_root, migrations_path, manifest
 
 
 def schema_changes_pending(project_root: Path) -> bool:

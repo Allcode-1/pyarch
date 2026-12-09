@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pyarch.config.models import DatabaseEngine, ProjectPaths
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
-from pyarch.generators.common.renderer import create_file_from_template
+from pyarch.generators.common.renderer import render_template
 from pyarch.generators.common.source_edit import (
     MODEL_EXPORTS_MARKER,
     MODEL_IMPORTS_MARKER,
@@ -31,8 +31,6 @@ def create_layered_module(
     database = DatabaseEngine(database)
 
     module_name = normalize_module_name(module_name)
-    model_name = to_pascal_case(module_name)
-    resource_name = pluralize_identifier(module_name)
 
     app_path = project_dir / paths.application
     models_init = app_path / "models" / "__init__.py"
@@ -40,6 +38,55 @@ def create_layered_module(
 
     ensure_layered_project(models_init, main_router)
 
+    rendered_files = render_layered_module_files(
+        project_dir,
+        module_name,
+        protected=protected,
+        cached=cached,
+        paths=paths,
+    )
+
+    existing_targets = [path for path in rendered_files if path.exists()]
+    if existing_targets:
+        existing = ", ".join(str(path) for path in existing_targets)
+        raise FileExistsError(f"Module files already exist: {existing}")
+
+    created_files: list[Path] = []
+    for output_path, content in rendered_files.items():
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(content, encoding="utf-8")
+        created_files.append(output_path)
+
+    register_model(
+        models_init,
+        module_name,
+        to_pascal_case(module_name),
+        app_package=paths.application,
+    )
+    register_router(
+        main_router,
+        module_name,
+        pluralize_identifier(module_name),
+        app_package=paths.application,
+    )
+    return tuple(created_files)
+
+
+def render_layered_module_files(
+    project_dir: Path,
+    module_name: str,
+    *,
+    protected: bool = False,
+    cached: bool = False,
+    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+) -> dict[Path, str]:
+    """Render module files to text without touching the project on disk."""
+
+    module_name = normalize_module_name(module_name)
+    model_name = to_pascal_case(module_name)
+    resource_name = pluralize_identifier(module_name)
+
+    app_path = project_dir / paths.application
     targets = (
         (
             "layered/module/module_model.py.j2",
@@ -74,10 +121,6 @@ def create_layered_module(
             project_dir / paths.tests / f"test_{module_name}.py",
         ),
     )
-    existing_targets = [path for _, path in targets if path.exists()]
-    if existing_targets:
-        existing = ", ".join(str(path) for path in existing_targets)
-        raise FileExistsError(f"Module files already exist: {existing}")
 
     context = {
         "app_package": paths.application,
@@ -90,19 +133,10 @@ def create_layered_module(
         "cached": cached,
     }
 
-    created_files = tuple(
-        create_file_from_template(template_name, output_path, **context)
+    return {
+        output_path: render_template(template_name, **context)
         for template_name, output_path in targets
-    )
-
-    register_model(models_init, module_name, model_name, app_package=paths.application)
-    register_router(
-        main_router,
-        module_name,
-        resource_name,
-        app_package=paths.application,
-    )
-    return created_files
+    }
 
 
 def normalize_module_name(module_name: str) -> str:

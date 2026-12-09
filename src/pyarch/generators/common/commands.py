@@ -8,14 +8,37 @@ _recorded_commands: ContextVar[list[tuple[str, ...]] | None] = ContextVar(
     "recorded_commands", default=None
 )
 
+# Lines of a failed command's output shown in its error.
+FAILURE_OUTPUT_LINES = 40
+
 
 def run_command(*command: str, cwd: Path | None = None) -> None:
+    """Run an external command quietly; attach its output tail on failure."""
+
     recorded = _recorded_commands.get()
     if recorded is not None:
         recorded.append(command)
         return
 
-    subprocess.run(command, cwd=cwd or Path.cwd(), check=True)
+    result = subprocess.run(
+        command,
+        cwd=cwd or Path.cwd(),
+        check=False,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode == 0:
+        return
+
+    error = subprocess.CalledProcessError(result.returncode, command, result.stdout)
+    output_tail = result.stdout.strip().splitlines()[-FAILURE_OUTPUT_LINES:]
+    if output_tail:
+        error.add_note("\n".join(output_tail))
+    raise error
 
 
 @contextmanager

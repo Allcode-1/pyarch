@@ -26,6 +26,32 @@ def create_database_project(tmp_path: Path) -> Path:
     return project_root
 
 
+def create_sqlite_project(tmp_path: Path) -> Path:
+    project_root = tmp_path / "demo"
+    project_root.mkdir()
+    create_manifest(project_root, "demo", DatabaseEngine.SQLITE)
+    (project_root / ".env").touch()
+    (project_root / "alembic.ini").touch()
+    (project_root / "alembic" / "versions").mkdir(parents=True)
+    (project_root / "alembic" / "env.py").touch()
+    return project_root
+
+
+def stub_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(database, "ensure_docker_available", lambda: None)
+
+
+def stub_no_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if any Docker entry point is reached."""
+
+    def forbid(*_args: object) -> None:
+        raise AssertionError("SQLite projects must not use Docker")
+
+    monkeypatch.setattr(database, "ensure_docker_available", forbid)
+    monkeypatch.setattr(database, "compose_service_map", forbid)
+    monkeypatch.setattr(database.subprocess, "run", forbid)
+
+
 def stub_compose_services(
     monkeypatch: pytest.MonkeyPatch,
     services: dict[str, object] | None = None,
@@ -43,6 +69,7 @@ def test_initialize_database_starts_only_db_and_creates_initial_revision(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
@@ -50,7 +77,10 @@ def test_initialize_database_starts_only_db_and_creates_initial_revision(
         "run_command",
         lambda *command, cwd: calls.append(command),
     )
-    assert database.initialize_database(project_root) == project_root
+    result = database.initialize_database(project_root)
+    assert result.project_root == project_root
+    assert result.engine is DatabaseEngine.POSTGRES
+    assert result.schema_changed is True
     assert calls == [
         ("docker", "compose", "up", "-d", "--wait", "db"),
         (
@@ -72,6 +102,7 @@ def test_upgrade_restarts_compose_without_creating_empty_revision(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
@@ -81,10 +112,10 @@ def test_upgrade_restarts_compose_without_creating_empty_revision(
     )
     monkeypatch.setattr(database, "schema_changes_pending", lambda _root: False)
 
-    assert database.upgrade_database("add task priority", project_root) == (
-        project_root,
-        False,
-    )
+    result = database.upgrade_database("add task priority", project_root)
+    assert result.project_root == project_root
+    assert result.engine is DatabaseEngine.POSTGRES
+    assert result.schema_changed is False
     assert calls == [
         ("docker", "compose", "stop", "api"),
         ("docker", "compose", "up", "-d", "--wait", "db"),
@@ -98,6 +129,7 @@ def test_upgrade_restarts_compose_only_after_schema_change(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(monkeypatch)
 
     monkeypatch.setattr(
@@ -107,10 +139,10 @@ def test_upgrade_restarts_compose_only_after_schema_change(
     )
     monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
 
-    assert database.upgrade_database("add task priority", project_root) == (
-        project_root,
-        True,
-    )
+    result = database.upgrade_database("add task priority", project_root)
+    assert result.project_root == project_root
+    assert result.engine is DatabaseEngine.POSTGRES
+    assert result.schema_changed is True
     assert calls == [
         ("docker", "compose", "stop", "api"),
         ("docker", "compose", "up", "-d", "--wait", "db"),
@@ -134,6 +166,7 @@ def test_initialize_database_detects_renamed_services(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(
         monkeypatch,
         {
@@ -159,6 +192,7 @@ def test_upgrade_database_detects_registry_prefixed_postgres_image(
 ) -> None:
     project_root = create_database_project(tmp_path)
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(
         monkeypatch,
         {
@@ -227,6 +261,7 @@ def test_manifest_compose_override_wins_over_detection(
         encoding="utf-8",
     )
     calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
     stub_compose_services(
         monkeypatch,
         {
@@ -334,6 +369,171 @@ def test_schema_changes_pending_reports_an_actual_alembic_failure(
         database.schema_changes_pending(tmp_path)
 
 
+def test_sqlite_initialize_runs_alembic_without_docker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_sqlite_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    stub_no_docker(monkeypatch)
+    monkeypatch.setattr(
+        database,
+        "run_command",
+        lambda *command, cwd: calls.append(command),
+    )
+
+    result = database.initialize_database(project_root)
+
+    assert result.project_root == project_root
+    assert result.engine is DatabaseEngine.SQLITE
+    assert result.app_package == "app"
+    assert result.schema_changed is True
+    assert calls == [
+        (
+            "uv",
+            "run",
+            "alembic",
+            "revision",
+            "--autogenerate",
+            "-m",
+            "db init",
+        ),
+        ("uv", "run", "alembic", "upgrade", "head"),
+    ]
+
+
+def test_sqlite_upgrade_creates_and_applies_revision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_sqlite_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    stub_no_docker(monkeypatch)
+    monkeypatch.setattr(database, "run_command", lambda *c, cwd: calls.append(c))
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
+
+    result = database.upgrade_database("add task priority", project_root)
+
+    assert result.engine is DatabaseEngine.SQLITE
+    assert result.schema_changed is True
+    assert calls == [
+        (
+            "uv",
+            "run",
+            "alembic",
+            "revision",
+            "--autogenerate",
+            "-m",
+            "add task priority",
+        ),
+        ("uv", "run", "alembic", "upgrade", "head"),
+    ]
+
+
+def test_sqlite_upgrade_without_changes_creates_no_revision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_sqlite_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    stub_no_docker(monkeypatch)
+    monkeypatch.setattr(database, "run_command", lambda *c, cwd: calls.append(c))
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: False)
+
+    result = database.upgrade_database("add task priority", project_root)
+
+    assert result.schema_changed is False
+    assert calls == []
+
+
+def test_sqlite_initialize_rejects_existing_revisions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_sqlite_project(tmp_path)
+    (project_root / "alembic" / "versions" / "existing.py").touch()
+
+    with pytest.raises(FileExistsError, match="already has Alembic revisions"):
+        database.initialize_database(project_root)
+
+
+def test_ensure_docker_available_reports_missing_binary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(database.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        database.subprocess,
+        "run",
+        lambda *args, **kwargs: calls.append(args[0]),
+    )
+
+    with pytest.raises(ValueError, match="not installed or not on PATH"):
+        database.ensure_docker_available()
+
+    assert calls == []
+
+
+def test_ensure_docker_available_reports_stopped_daemon(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = subprocess.CompletedProcess(
+        args=("docker", "info"),
+        returncode=1,
+        stdout="",
+        stderr="Cannot connect to the Docker daemon",
+    )
+    monkeypatch.setattr(database.shutil, "which", lambda _name: tmp_path / "docker")
+    monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
+
+    with pytest.raises(ValueError, match="Docker is not running"):
+        database.ensure_docker_available()
+
+
+def test_ensure_docker_available_passes_when_daemon_answers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = subprocess.CompletedProcess(
+        args=("docker", "info"), returncode=0, stdout="Server Version: 27", stderr=""
+    )
+    monkeypatch.setattr(database.shutil, "which", lambda _name: tmp_path / "docker")
+    monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
+
+    database.ensure_docker_available()
+
+
+def test_postgres_upgrade_without_docker_binary_runs_no_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    stub_compose_services(monkeypatch)
+
+    monkeypatch.setattr(
+        database,
+        "run_command",
+        lambda *command, cwd: calls.append(command),
+    )
+    monkeypatch.setattr(
+        database, "ensure_docker_available", _raise_docker_not_installed
+    )
+
+    with pytest.raises(ValueError, match="Docker is not installed"):
+        database.upgrade_database("add task priority", project_root)
+
+    assert calls == []
+
+
+def _raise_docker_not_installed() -> None:
+    raise ValueError("Docker is not installed or not on PATH")
+
+
 def test_initialize_rejects_existing_revisions(tmp_path: Path) -> None:
     project_root = create_database_project(tmp_path)
     (project_root / "alembic" / "versions" / "existing.py").touch()
@@ -342,22 +542,49 @@ def test_initialize_rejects_existing_revisions(tmp_path: Path) -> None:
         database.initialize_database(project_root)
 
 
-def test_database_commands_reject_sqlite_project(tmp_path: Path) -> None:
+def test_validate_database_project_returns_migrations_path(tmp_path: Path) -> None:
+    project_root = create_database_project(tmp_path)
+
+    root, migrations_path, manifest = database.validate_database_project(project_root)
+
+    assert (root, migrations_path) == (project_root, project_root / "alembic")
+    assert manifest.database.engine is DatabaseEngine.POSTGRES
+
+
+def test_sqlite_project_requires_no_compose_file(tmp_path: Path) -> None:
+    project_root = tmp_path / "demo"
+    project_root.mkdir()
+    create_manifest(project_root, "demo", DatabaseEngine.SQLITE)
+    (project_root / ".env").touch()
+    (project_root / "alembic.ini").touch()
+    (project_root / "alembic" / "versions").mkdir(parents=True)
+    (project_root / "alembic" / "env.py").touch()
+
+    root, migrations_path, manifest = database.validate_database_project(project_root)
+
+    assert (root, migrations_path) == (project_root, project_root / "alembic")
+    assert manifest.database.engine is DatabaseEngine.SQLITE
+
+
+def test_sqlite_project_lists_only_its_own_required_files(tmp_path: Path) -> None:
     project_root = tmp_path / "demo"
     project_root.mkdir()
     create_manifest(project_root, "demo", DatabaseEngine.SQLITE)
 
-    with pytest.raises(NotImplementedError, match="PostgreSQL"):
+    with pytest.raises(FileNotFoundError) as error:
         database.validate_database_project(project_root)
 
+    message = str(error.value)
+    assert ".env" in message
+    assert "docker-compose.yml" not in message
 
-def test_validate_database_project_returns_migrations_path(tmp_path: Path) -> None:
+
+def test_postgres_project_requires_compose_file(tmp_path: Path) -> None:
     project_root = create_database_project(tmp_path)
+    (project_root / "docker-compose.yml").unlink()
 
-    assert database.validate_database_project(project_root) == (
-        project_root,
-        project_root / "alembic",
-    )
+    with pytest.raises(FileNotFoundError, match="docker-compose.yml"):
+        database.validate_database_project(project_root)
 
 
 def test_validate_database_project_requires_migrations_path(tmp_path: Path) -> None:

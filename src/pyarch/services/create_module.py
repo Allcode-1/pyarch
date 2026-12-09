@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 
 from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
@@ -12,12 +13,22 @@ from pyarch.generators.module.layered import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class GeneratedModule:
+    """Result of a successful module generation."""
+
+    project_root: Path
+    created_files: tuple[Path, ...]
+    module_name: str
+    resource_name: str
+
+
 def create_module(
     module_name: str,
     start: Path | None = None,
     protected: bool = False,
     cached: bool = False,
-) -> tuple[Path, tuple[Path, ...]]:
+) -> GeneratedModule:
     project_root = find_project_root(start)
     manifest = load_manifest(project_root)
     normalized_name = normalize_module_name(module_name)
@@ -71,11 +82,18 @@ def create_module(
             paths=manifest.paths,
         )
         manifest.state.modules.append(normalized_name)
+        if protected:
+            manifest.state.protected_modules.append(normalized_name)
         if cached:
             manifest.state.cached_modules.append(normalized_name)
         save_manifest(project_root, manifest)
 
-    return project_root, created_files
+    return GeneratedModule(
+        project_root=project_root,
+        created_files=created_files,
+        module_name=normalized_name,
+        resource_name=pluralize_identifier(normalized_name),
+    )
 
 
 def ensure_unique_table_name(

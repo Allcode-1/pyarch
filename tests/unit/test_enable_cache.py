@@ -1,0 +1,157 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
+from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.generators.module.layered import render_layered_module_files
+from pyarch.services.create_module import create_module
+from pyarch.services.enable_cache import enable_cache
+
+PATHS = ProjectPaths(application="backend", tests="checks", migrations="migrations")
+
+
+@pytest.fixture(autouse=True)
+def forbid_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"external command was run: {args}")
+
+    monkeypatch.setattr(subprocess, "run", fail)
+
+
+def make_project(project_dir: Path, integrations: tuple[str, ...]) -> None:
+    app_dir = project_dir / PATHS.application
+    models_init = app_dir / "models" / "__init__.py"
+    models_init.parent.mkdir(parents=True, exist_ok=True)
+    models_init.write_text(
+        "# pyarch:model-imports\n__all__ = [\n    # pyarch:model-exports\n]\n",
+        encoding="utf-8",
+    )
+    main_router = app_dir / "api" / "v1" / "router.py"
+    main_router.parent.mkdir(parents=True, exist_ok=True)
+    main_router.write_text(
+        "from fastapi import APIRouter\n"
+        "\n"
+        "# pyarch:router-imports\n"
+        "\n"
+        'v1_router = APIRouter(prefix="/api/v1")\n'
+        "\n"
+        "# pyarch:router-includes\n",
+        encoding="utf-8",
+    )
+    manifest = create_manifest(project_dir, "demo", DatabaseEngine.SQLITE, PATHS)
+    manifest.state.integrations.extend(integrations)
+    save_manifest(project_dir, manifest)
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def cached_module_files(
+    project_dir: Path, module_name: str, *, protected: bool = False
+) -> tuple[Path, ...]:
+    rendered = render_layered_module_files(
+        project_dir, module_name, protected=protected, cached=True, paths=PATHS
+    )
+    return tuple(rendered)
+
+
+def snapshot(project_dir: Path) -> dict[Path, bytes]:
+    return {
+        path: path.read_bytes()
+        for path in project_dir.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+
+
+def test_enable_cache_matches_fresh_cached_generation(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("tasks", start=project)
+
+    reference = tmp_path / "reference"
+    make_project(reference, ("redis",))
+    create_module("tasks", start=reference, cached=True)
+
+    project_root, changed = enable_cache("tasks", start=project)
+
+    assert project_root == project
+    assert changed == (
+        project / "backend" / "services" / "tasks.py",
+        project / "backend" / "api" / "v1" / "tasks.py",
+        project / "checks" / "test_tasks.py",
+    )
+    for enabled_file in cached_module_files(project, "tasks"):
+        reference_file = reference / enabled_file.relative_to(project)
+        assert read(enabled_file) == read(reference_file), enabled_file
+
+    manifest = load_manifest(project)
+    assert manifest.state.modules == ["tasks"]
+    assert manifest.state.cached_modules == ["tasks"]
+
+
+def test_enable_cache_protected_module(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis", "auth"))
+    create_module("tasks", start=project, protected=True)
+
+    reference = tmp_path / "reference"
+    make_project(reference, ("redis", "auth"))
+    create_module("tasks", start=reference, protected=True, cached=True)
+
+    enable_cache("tasks", start=project)
+
+    router_text = read(project / "backend" / "api" / "v1" / "tasks.py")
+    assert "CurrentUser" in router_text
+    assert "TasksService(db, cache)" in router_text
+    for enabled_file in cached_module_files(project, "tasks", protected=True):
+        reference_file = reference / enabled_file.relative_to(project)
+        assert read(enabled_file) == read(reference_file), enabled_file
+    assert load_manifest(project).state.cached_modules == ["tasks"]
+
+
+def test_enable_cache_rejects_modified_module(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("tasks", start=project)
+    service = project / "backend" / "services" / "tasks.py"
+    service.write_text(read(service) + "\n# hand written\n", encoding="utf-8")
+    before = snapshot(project)
+
+    with pytest.raises(ValueError, match="backend/services/tasks.py") as error:
+        enable_cache("tasks", start=project)
+
+    assert "changed after generation" in str(error.value)
+    assert snapshot(project) == before
+    assert load_manifest(project).state.cached_modules == []
+
+
+def test_enable_cache_requires_existing_module(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+
+    with pytest.raises(ValueError, match="was not generated"):
+        enable_cache("tasks", start=project)
+
+
+def test_enable_cache_requires_redis_integration(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ())
+    create_module("tasks", start=project)
+
+    message = r"Run `pyarch add integration redis` first"
+    with pytest.raises(ValueError, match=message):
+        enable_cache("tasks", start=project)
+
+    assert "cache" not in read(project / "backend" / "services" / "tasks.py")
+
+
+def test_enable_cache_rejects_already_cached_module(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("tasks", start=project, cached=True)
+
+    with pytest.raises(ValueError, match="already uses Redis caching"):
+        enable_cache("tasks", start=project)

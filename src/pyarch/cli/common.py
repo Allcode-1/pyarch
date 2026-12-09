@@ -1,6 +1,6 @@
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Never
 
@@ -68,9 +68,19 @@ def ensure_diff_with_dry_run(show_diff: bool, dry_run_enabled: bool) -> None:
         abort("`--diff` requires `--dry-run`.")
 
 
-def execute_or_exit[ResultT](action: Callable[[], ResultT]) -> ResultT:
+def execute_or_exit[ResultT](
+    action: Callable[[], ResultT], *, status: str | None = None
+) -> ResultT:
+    """Run `action`, turning expected errors into a clean exit with code 1.
+
+    With `status`, show a spinner with that message while the action runs.
+    """
+
     try:
-        return action()
+        if status is None:
+            return action()
+        with console.status(status):
+            return action()
     except (
         OSError,
         NotImplementedError,
@@ -78,6 +88,16 @@ def execute_or_exit[ResultT](action: Callable[[], ResultT]) -> ResultT:
         ValueError,
     ) as error:
         abort("\n".join((str(error), *getattr(error, "__notes__", ()))))
+
+
+def print_next_steps(steps: Sequence[str]) -> None:
+    """Print follow-up commands or hints after a successful command."""
+
+    if not steps:
+        return
+    console.print("[bold]Next steps:[/bold]")
+    for step in steps:
+        console.print(f"  {escape(step)}", highlight=False)
 
 
 def abort(message: str) -> Never:
