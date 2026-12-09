@@ -35,3 +35,14 @@ uv run pytest -m "e2e and docker"       # Docker Compose stack
 ```
 
 CI runs both groups in the `e2e` job after the regular checks.
+
+## Releasing
+
+1. Move the `Unreleased` entries in `CHANGELOG.md` under the new version with
+   today's date and update the compare links at the bottom.
+2. Bump `version` in `pyproject.toml`, run `uv lock`, and commit as `release: vX.Y.Z`.
+3. Run the checks above and `uv run pytest -m e2e`.
+4. Tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+5. Build and upload: `uv build`, then `uvx twine upload dist/pyarch_cli-X.Y.Z*`.
+6. Create the GitHub release with the changelog section as notes:
+   `gh release create vX.Y.Z --title vX.Y.Z --notes-file <notes>`.
