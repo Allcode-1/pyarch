@@ -1,7 +1,6 @@
 import sys
 from typing import Annotated
 
-import click
 import typer
 
 from pyarch.cli.common import (
@@ -57,18 +56,11 @@ def init_project(
 
     name = project_name
     if name is None:
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             abort("Missing project name: run `pyarch init <name>`")
         name = str(typer.prompt("Project name")).strip()
         if database is None:
-            database = DatabaseEngine(
-                typer.prompt(
-                    "Database",
-                    type=click.Choice([engine.value for engine in DatabaseEngine]),
-                    default=DatabaseEngine.POSTGRES.value,
-                    show_choices=True,
-                )
-            )
+            database = prompt_database()
     engine = database if database is not None else DatabaseEngine.POSTGRES
 
     console.print(f"Creating [bold]{name}[/bold] with [cyan]{engine.value}[/cyan]...")
@@ -93,3 +85,19 @@ def init_project(
         steps.append("docker compose up -d")
     steps.append("Open http://localhost:8000/docs")
     print_next_steps(steps)
+
+
+def stdin_is_interactive() -> bool:
+    return sys.stdin.isatty()
+
+
+def prompt_database() -> DatabaseEngine:
+    choices = ", ".join(engine.value for engine in DatabaseEngine)
+    while True:
+        answer = str(
+            typer.prompt(f"Database ({choices})", default=DatabaseEngine.POSTGRES.value)
+        )
+        try:
+            return DatabaseEngine(answer.strip().lower())
+        except ValueError:
+            console.print(f"[red]Choose one of: {choices}[/red]")

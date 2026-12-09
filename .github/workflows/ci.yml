@@ -33,6 +33,13 @@ jobs:
       - name: build package
         run: uv build
 
+      # The lock pins old dependency versions; users get the newest ones.
+      - name: smoke test the wheel with the newest dependencies
+        run: |
+          wheel=$(ls dist/*.whl)
+          uvx --no-cache --from "$wheel" pyarch --version
+          uvx --no-cache --from "$wheel" pyarch init --help
+
   e2e:
     needs: checks
     runs-on: ubuntu-latest

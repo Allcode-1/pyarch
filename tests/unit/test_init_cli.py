@@ -1,4 +1,3 @@
-import io
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +12,9 @@ from pyarch.config.models import DatabaseEngine
 runner = CliRunner()
 
 
-class _TtyStdin(io.BytesIO):
-    """Fake interactive stdin for CliRunner (click passes file objects through)."""
-
-    def isatty(self) -> bool:
-        return True
+@pytest.fixture
+def interactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(init_module, "stdin_is_interactive", lambda: True)
 
 
 @pytest.fixture
@@ -90,12 +87,11 @@ def test_sqlite_next_steps_use_uvicorn(
     assert "docker compose up -d" not in result.stdout
 
 
+@pytest.mark.usefixtures("interactive")
 def test_interactive_prompts_for_name_and_database(
     captured_calls: list[dict[str, Any]],
 ) -> None:
-    stdin = _TtyStdin(b"shop_api\nsqlite\n")
-
-    result = runner.invoke(app, ["init"], input=stdin)
+    result = runner.invoke(app, ["init"], input="shop_api\nsqlite\n")
 
     assert result.exit_code == 0
     assert "Project created" in result.stdout
@@ -103,24 +99,32 @@ def test_interactive_prompts_for_name_and_database(
     assert captured_calls[0]["database"] is DatabaseEngine.SQLITE
 
 
+@pytest.mark.usefixtures("interactive")
 def test_interactive_database_default_postgres(
     captured_calls: list[dict[str, Any]],
 ) -> None:
-    stdin = _TtyStdin(b"shop_api\n\n")
-
-    result = runner.invoke(app, ["init"], input=stdin)
+    result = runner.invoke(app, ["init"], input="shop_api\n\n")
 
     assert result.exit_code == 0
     assert captured_calls[0]["project_name"] == "shop_api"
     assert captured_calls[0]["database"] is DatabaseEngine.POSTGRES
 
 
+@pytest.mark.usefixtures("interactive")
+def test_interactive_unknown_database_asks_again(
+    captured_calls: list[dict[str, Any]],
+) -> None:
+    result = runner.invoke(app, ["init"], input="shop_api\nmysql\nSQLite\n")
+
+    assert result.exit_code == 0
+    assert captured_calls[0]["database"] is DatabaseEngine.SQLITE
+
+
+@pytest.mark.usefixtures("interactive")
 def test_interactive_explicit_database_skips_prompt(
     captured_calls: list[dict[str, Any]],
 ) -> None:
-    stdin = _TtyStdin(b"shop_api\n")
-
-    result = runner.invoke(app, ["init", "-d", "sqlite"], input=stdin)
+    result = runner.invoke(app, ["init", "-d", "sqlite"], input="shop_api\n")
 
     assert result.exit_code == 0
     assert captured_calls[0]["project_name"] == "shop_api"
