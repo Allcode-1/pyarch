@@ -1,6 +1,6 @@
 [project]
 name = "PyArch-CLI"
-version = "0.4.1"
+version = "0.4.2"
 description = "CLI for creating and extending FastAPI projects"
 readme = "README.md"
 requires-python = ">=3.13"

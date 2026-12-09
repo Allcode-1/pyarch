@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-09
+
 ### Added
 
 - `pyarch --version` (`-V`).
@@ -58,5 +60,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - README split into user documentation under `docs/`.
 
-[Unreleased]: https://github.com/Allcode-1/pyarch/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Allcode-1/pyarch/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/Allcode-1/pyarch/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Allcode-1/pyarch/compare/v0.4.0...v0.4.1

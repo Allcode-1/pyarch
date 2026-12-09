@@ -66,7 +66,7 @@ modules and enabled integrations:
 
 ```toml
 schema_version = 1
-pyarch_version = "0.4.1"
+pyarch_version = "0.4.2"
 
 [project]
 name = "my_project"
