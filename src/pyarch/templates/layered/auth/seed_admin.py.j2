@@ -1,0 +1,131 @@
+{% set is_async = access == "async" %}
+{% set def_kw = "async def" if is_async else "def" %}
+{% set aw = "await " if is_async else "" %}
+"""Create the first admin user (or promote an existing one).
+
+Reads ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD from the environment or
+.env and is safe to run repeatedly:
+
+    uv run python -m {{ app_package }}.auth.seed_admin
+"""
+
+{% if is_async %}
+import asyncio
+{% endif %}
+import sys
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
+from sqlalchemy.orm import Session
+{% endif %}
+
+from {{ app_package }}.auth import service as auth_service
+from {{ app_package }}.auth.schemas import UserCreate
+from {{ app_package }}.db.session import SessionLocal{{ ", engine" if is_async }}
+from {{ app_package }}.models.user import User, UserRole
+
+
+class SeedError(Exception):
+    """A problem the operator can fix; reported without a traceback."""
+
+
+class AdminSeedSettings(BaseSettings):
+    """Read from ADMIN_* variables, e.g. ADMIN_USERNAME."""
+
+    username: str | None = None
+    email: str | None = None
+    password: str | None = None
+
+    model_config = SettingsConfigDict(
+        env_prefix="ADMIN_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+def build_admin_payload(settings: AdminSeedSettings) -> UserCreate:
+    values = {
+        "username": settings.username,
+        "email": settings.email,
+        "password": settings.password,
+    }
+    missing = [f"ADMIN_{name.upper()}" for name, value in values.items() if not value]
+    if missing:
+        raise SeedError(
+            f"Missing {', '.join(missing)}: set it in the environment or in .env"
+        )
+
+    # Same validation as registration, so the admin password follows the policy.
+    try:
+        return UserCreate.model_validate(values)
+    except ValidationError as error:
+        problems = "; ".join(
+            f"ADMIN_{'.'.join(str(part) for part in item['loc']).upper()}: "
+            f"{item['msg'].removeprefix('Value error, ')}"
+            for item in error.errors()
+        )
+        raise SeedError(problems) from error
+
+
+{{ def_kw }} seed_admin(payload: UserCreate, db: {{ "AsyncSession" if is_async else "Session" }}) -> str:
+    user = {{ aw }}db.scalar(select(User).where(User.username == payload.username))
+
+    if user is None:
+        try:
+            {{ aw }}auth_service.register_user(payload, db, role=UserRole.ADMIN)
+        except HTTPException as error:
+            raise SeedError(f"Cannot create admin user: {error.detail}") from error
+        return f"Created admin user {payload.username!r}"
+
+    if user.role == UserRole.ADMIN:
+        return f"User {payload.username!r} is already an admin; nothing to do"
+
+    user.role = UserRole.ADMIN
+    {{ aw }}db.commit()
+    return f"Promoted existing user {payload.username!r} to admin (password unchanged)"
+
+
+{% if is_async %}
+async def run(payload: UserCreate) -> str:
+    try:
+        async with SessionLocal() as db:
+            return await seed_admin(payload, db)
+    finally:
+        await engine.dispose()
+
+
+{% endif %}
+def main() -> int:
+    try:
+        payload = build_admin_payload(AdminSeedSettings())
+{% if is_async %}
+        message = asyncio.run(run(payload))
+{% else %}
+        with SessionLocal() as db:
+            message = seed_admin(payload, db)
+{% endif %}
+    except SeedError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as error:
+        reason = str(getattr(error, "orig", error)).splitlines()[0]
+        print(
+            f"Error: database request failed ({reason}). "
+            "Is the database reachable and migrated (pyarch db upgrade)?",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(message)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

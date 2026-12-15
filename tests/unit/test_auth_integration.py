@@ -222,3 +222,72 @@ def test_auth_integration_async_generates_async_session_code(
     test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
     ast.parse(test_auth)
     assert "async def" not in test_auth
+
+
+def test_auth_integration_sync_generates_admin_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    build_skeleton(tmp_path, paths)
+    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+
+    auth.create_auth_integration(
+        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC, paths=paths
+    )
+
+    seed = (tmp_path / "backend" / "auth" / "seed_admin.py").read_text(encoding="utf-8")
+    ast.parse(seed)
+    assert "uv run python -m backend.auth.seed_admin" in seed
+    assert "from sqlalchemy.orm import Session" in seed
+    assert "async def" not in seed
+    assert "asyncio" not in seed
+    assert "role=UserRole.ADMIN" in seed
+    assert "with SessionLocal() as db:" in seed
+
+    service = (tmp_path / "backend" / "auth" / "service.py").read_text(encoding="utf-8")
+    assert "role: UserRole = UserRole.USER," in service
+
+    test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
+    ast.parse(test_auth)
+    assert "from backend.auth import seed_admin" in test_auth
+    assert "def test_seed_admin_creates_admin_who_can_list_users(" in test_auth
+    assert "async_sessionmaker" not in test_auth
+
+
+def test_auth_integration_async_generates_async_admin_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    build_skeleton(tmp_path, paths)
+    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+
+    auth.create_auth_integration(
+        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.ASYNC, paths=paths
+    )
+
+    seed = (tmp_path / "backend" / "auth" / "seed_admin.py").read_text(encoding="utf-8")
+    ast.parse(seed)
+    assert "from sqlalchemy.ext.asyncio import AsyncSession" in seed
+    assert "async def seed_admin(" in seed
+    assert "await auth_service.register_user(payload, db, role=UserRole.ADMIN)" in seed
+    assert "asyncio.run(run(payload))" in seed
+    assert "await engine.dispose()" in seed
+
+    test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
+    ast.parse(test_auth)
+    assert "async_sessionmaker(test_engine, expire_on_commit=False)" in test_auth
+    assert "async def" not in test_auth
+
+
+def test_auth_env_block_documents_admin_seed_placeholders(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env.example"
+
+    auth.append_auth_env(env_file)
+
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    for name in ("ADMIN_USERNAME", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
+        assert any(line.startswith(f"# {name}=") for line in lines)
+    assert not any(line.startswith("ADMIN_") for line in lines)
+    assert "# ADMIN_PASSWORD=" in lines

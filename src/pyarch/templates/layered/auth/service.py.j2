@@ -19,7 +19,7 @@ from {{ app_package }}.auth import utils as auth_utils
 from {{ app_package }}.auth.schemas import TokenPair, UserCreate
 from {{ app_package }}.auth.tokens import create_access_token, create_refresh_token
 from {{ app_package }}.models.refresh_session import RefreshSession
-from {{ app_package }}.models.user import User
+from {{ app_package }}.models.user import User, UserRole
 
 
 def invalid_token_error() -> HTTPException:
@@ -84,7 +84,11 @@ def decode_refresh_payload(refresh_token: str) -> dict:
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 
-{{ def_kw }} register_user(payload: UserCreate, db: {{ db_type }}) -> User:
+{{ def_kw }} register_user(
+    payload: UserCreate,
+    db: {{ db_type }},
+    role: UserRole = UserRole.USER,
+) -> User:
     existing_user = {{ aw }}db.scalar(
         select(User).where(
             (User.username == payload.username) | (User.email == payload.email)
@@ -107,12 +111,14 @@ def decode_refresh_payload(refresh_token: str) -> dict:
         username=payload.username,
         email=payload.email,
         hashed_password=hashed_password,
+        role=role,
     )
 {% else %}
     user = User(
         username=payload.username,
         email=payload.email,
         hashed_password=auth_utils.hash_password(payload.password),
+        role=role,
     )
 {% endif %}
 

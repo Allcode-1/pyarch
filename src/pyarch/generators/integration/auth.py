@@ -49,6 +49,11 @@ AUTH_JWT__ACCESS_TOKEN_EXPIRE_MINUTES=15
 AUTH_JWT__REFRESH_TOKEN_EXPIRE_DAYS=30
 # AUTH_JWT__PUBLIC_KEY_PATH=certs/public.pem
 # AUTH_JWT__PRIVATE_KEY_PATH=certs/private.pem
+
+# First admin user, created by the seed script (set a real password first):
+# ADMIN_USERNAME=admin
+# ADMIN_EMAIL=admin@example.com
+# ADMIN_PASSWORD=
 """
 AUTH_RUNTIME_DEPENDENCIES = (
     "pyjwt",
@@ -80,6 +85,7 @@ def create_auth_integration(
         ("layered/auth/dependencies.py.j2", auth_path / "dependencies.py"),
         ("layered/auth/routes.py.j2", auth_path / "routes.py"),
         ("layered/auth/schemas.py.j2", auth_path / "schemas.py"),
+        ("layered/auth/seed_admin.py.j2", auth_path / "seed_admin.py"),
         ("layered/auth/service.py.j2", auth_path / "service.py"),
         ("layered/auth/tokens.py.j2", auth_path / "tokens.py"),
         ("layered/auth/utils.py.j2", auth_path / "utils.py"),
@@ -232,6 +238,7 @@ def auth_tracked_files(
         auth_path / "dependencies.py",
         auth_path / "routes.py",
         auth_path / "schemas.py",
+        auth_path / "seed_admin.py",
         auth_path / "service.py",
         auth_path / "tokens.py",
         auth_path / "utils.py",

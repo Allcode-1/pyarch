@@ -165,6 +165,7 @@ def test_auth_spec_tracks_manifest_paths(tmp_path: Path) -> None:
     assert AUTH_SPEC.name == "auth"
     files = AUTH_SPEC.tracked_files(project_root, manifest)
     assert project_root / "backend" / "auth" / "config.py" in files
+    assert project_root / "backend" / "auth" / "seed_admin.py" in files
     assert project_root / "backend" / "core" / "config.py" in files
     assert project_root / "checks" / "test_auth.py" in files
     assert project_root / "certs" / "private.pem" in files

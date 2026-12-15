@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from pyarch.cli import prompts
-from pyarch.cli.add import REDIS_IMAGE
+from pyarch.cli.add import REDIS_IMAGE, auth_seed_step
 from pyarch.cli.common import (
     abort,
     console,
@@ -14,6 +14,7 @@ from pyarch.cli.common import (
     print_next_steps,
 )
 from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
 from pyarch.generators.integration.registry import INTEGRATIONS
 from pyarch.services.add_integration import add_integration
@@ -200,13 +201,21 @@ def init_project(
     if chosen_integrations:
         console.print(f"  [dim]integrations: {', '.join(chosen_integrations)}[/dim]")
 
+    seed_steps = []
+    if AUTH_INTEGRATION_NAME in chosen_integrations:
+        seed_steps = [
+            "Set ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD in .env, then "
+            + auth_seed_step(application, database)
+        ]
     steps = [f"cd {name}", "pyarch db init"]
     if database is DatabaseEngine.SQLITE:
         if REDIS_INTEGRATION_NAME in chosen_integrations:
             steps.append(f"docker run -d -p 6379:6379 {REDIS_IMAGE}")
+        steps.extend(seed_steps)
         steps.append(f"uv run uvicorn {application}.main:app --reload")
     else:
         steps.append("docker compose up -d")
+        steps.extend(seed_steps)
     steps.append("Open http://localhost:8000/docs")
     print_next_steps(steps)
 

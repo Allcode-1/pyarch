@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from pyarch.cli import add as add_module
 from pyarch.cli.app import app
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseEngine, ProjectPaths
 
 runner = CliRunner()
 
@@ -106,3 +106,28 @@ def test_cancelled_prompt_adds_nothing(
     assert result.exit_code == 1
     assert "Cancelled" in result.output
     assert added == []
+
+
+def test_auth_next_steps_include_seed_command_for_sqlite(tmp_path: Path) -> None:
+    create_manifest(tmp_path, "demo", DatabaseEngine.SQLITE)
+
+    steps = add_module.integration_next_steps(tmp_path, "auth")
+
+    assert steps[0] == 'pyarch db upgrade -m "add auth"'
+    assert "ADMIN_PASSWORD" in steps[1]
+    assert steps[1].endswith("uv run python -m app.auth.seed_admin")
+
+
+def test_auth_next_steps_seed_through_docker_for_postgres(tmp_path: Path) -> None:
+    create_manifest(
+        tmp_path,
+        "demo",
+        DatabaseEngine.POSTGRES,
+        paths=ProjectPaths(application="backend"),
+    )
+
+    steps = add_module.integration_next_steps(tmp_path, "auth")
+
+    assert steps[1].endswith(
+        "docker compose exec api python -m backend.auth.seed_admin"
+    )

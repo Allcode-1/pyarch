@@ -1,6 +1,15 @@
 import pytest
+{% if access == "async" %}
+from sqlalchemy.ext.asyncio import async_sessionmaker
+{% endif %}
 
-from {{ tests_dir }}.helpers import auth_headers, login_user, register_user
+{# Order follows ruff isort, which sorts these by the configured package names. #}
+{% for line in [
+    "from " ~ app_package ~ ".auth import seed_admin",
+    "from " ~ tests_dir ~ ".helpers import auth_headers, login_user, register_user",
+] | sort %}
+{{ line }}
+{% endfor %}
 
 
 def test_register_user(client):
@@ -193,3 +202,113 @@ def test_family_revoke_keeps_other_login_sessions(client):
     assert family_revoked.status_code == 401
     assert second_refresh.status_code == 200
     assert "access_token" in second_refresh.json()
+
+
+@pytest.fixture
+def run_seed(monkeypatch, {{ "test_engine, client" if access == "async" else "db_session" }}):
+    """Run the admin seed script against the test database with the given env."""
+
+    # Ignore any ADMIN_* values a developer put in .env.
+    monkeypatch.setitem(seed_admin.AdminSeedSettings.model_config, "env_file", None)
+{% if access == "async" %}
+    monkeypatch.setattr(
+        seed_admin,
+        "SessionLocal",
+        async_sessionmaker(test_engine, expire_on_commit=False),
+    )
+{% else %}
+    monkeypatch.setattr(seed_admin, "SessionLocal", lambda: db_session)
+{% endif %}
+
+    def run(**env: str) -> int:
+        for name in ("ADMIN_USERNAME", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(f"ADMIN_{name.upper()}", value)
+        return seed_admin.main()
+
+    return run
+
+
+def test_seed_admin_creates_admin_who_can_list_users(client, run_seed, capsys):
+    exit_code = run_seed(
+        username="root", email="root@example.com", password="Secret123!"
+    )
+
+    assert exit_code == 0
+    assert "Created admin user 'root'" in capsys.readouterr().out
+
+    tokens = login_user(client, username="root")
+    response = client.get(
+        "/api/v1/auth/users",
+        headers=auth_headers(tokens["access_token"]),
+    )
+
+    assert response.status_code == 200
+    assert [(user["username"], user["role"]) for user in response.json()] == [
+        ("root", "admin")
+    ]
+
+
+def test_seed_admin_promotes_existing_user_without_changing_password(
+    client, run_seed, capsys
+):
+    register_user(client, username="sam", email="sam@example.com")
+
+    exit_code = run_seed(
+        username="sam", email="sam@example.com", password="Another456!"
+    )
+
+    assert exit_code == 0
+    assert "Promoted existing user 'sam'" in capsys.readouterr().out
+
+    tokens = login_user(client, username="sam")
+    response = client.get(
+        "/api/v1/auth/users",
+        headers=auth_headers(tokens["access_token"]),
+    )
+    rejected_login = client.post(
+        "/api/v1/auth/login",
+        data={"username": "sam", "password": "Another456!"},
+    )
+
+    assert response.status_code == 200
+    assert rejected_login.status_code == 401
+
+
+def test_seed_admin_is_idempotent(client, run_seed, capsys):
+    env = {"username": "root", "email": "root@example.com", "password": "Secret123!"}
+
+    assert run_seed(**env) == 0
+    capsys.readouterr()
+    assert run_seed(**env) == 0
+
+    assert "already an admin" in capsys.readouterr().out
+    tokens = login_user(client, username="root")
+    response = client.get(
+        "/api/v1/auth/users",
+        headers=auth_headers(tokens["access_token"]),
+    )
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
+def test_seed_admin_without_env_exits_with_error(run_seed, capsys):
+    exit_code = run_seed(username="root")
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "ADMIN_EMAIL" in captured.err
+    assert "ADMIN_PASSWORD" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_seed_admin_rejects_weak_password(run_seed, capsys):
+    exit_code = run_seed(
+        username="root", email="root@example.com", password="weakpassword"
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "ADMIN_PASSWORD" in captured.err
+    assert "Traceback" not in captured.err

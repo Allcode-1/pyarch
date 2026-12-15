@@ -23,6 +23,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `--cache` / `--no-cache` prompts for them (the last two only when the auth or
   redis integration is installed); `pyarch add integration` without a name
   shows a picker.
+- The auth integration generates an admin seed:
+  `uv run python -m app.auth.seed_admin` creates (or promotes) the user from
+  `ADMIN_USERNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 
 ### Changed
 

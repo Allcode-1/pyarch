@@ -33,6 +33,36 @@ Adds JWT authentication with generated RSA keys and a `User` model.
   in a threadpool via `await run_in_threadpool(...)`, so they do not block the
   event loop; routes and database access are `async def` on `AsyncSession`.
 
+### Admin seed
+
+`GET /auth/users` is admin-only, and registration always creates plain users, so
+the first admin comes from a seed script. Put the credentials in `.env` (the
+`.env.example` block has commented placeholders) or in the environment:
+
+```bash
+ADMIN_USERNAME=admin
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=<a password that passes the policy above>
+```
+
+After applying the auth migration (`pyarch db upgrade -m "add auth"`), run:
+
+```bash
+uv run python -m app.auth.seed_admin                   # SQLite
+docker compose exec api python -m app.auth.seed_admin  # PostgreSQL
+```
+
+(`app` is your application package.) On PostgreSQL the `api` container reads
+`ADMIN_*` from `.env` through `env_file`; rebuild or recreate it
+(`docker compose up -d api`) after editing `.env`.
+
+- A missing variable, an invalid email or a password that breaks the policy
+  prints an error and exits with code 1, without a traceback.
+- The script is idempotent: an unknown username creates an admin; an existing
+  username is promoted to admin and keeps its current password; an existing
+  admin is left as is. It prints which of the three happened.
+- An email already used by another username is an error.
+
 Protect a module's routes with `pyarch generate module <name> --protected`.
 
 ## Redis

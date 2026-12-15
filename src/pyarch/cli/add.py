@@ -124,7 +124,11 @@ def integration_next_steps(project_root: Path, integration_name: str) -> list[st
     manifest = load_manifest(project_root)
 
     if normalized == AUTH_INTEGRATION_NAME:
-        return ['pyarch db upgrade -m "add auth"']
+        return [
+            'pyarch db upgrade -m "add auth"',
+            "Set ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD in .env, then "
+            + auth_seed_step(manifest.paths.application, manifest.database.engine),
+        ]
 
     if normalized == REDIS_INTEGRATION_NAME:
         steps: list[str] = []
@@ -138,6 +142,15 @@ def integration_next_steps(project_root: Path, integration_name: str) -> list[st
         return steps
 
     return []
+
+
+def auth_seed_step(app_package: str, database: DatabaseEngine) -> str:
+    """Command that creates the first admin user of the auth integration."""
+
+    module = f"{app_package}.auth.seed_admin"
+    if database is DatabaseEngine.POSTGRES:
+        return f"docker compose exec api python -m {module}"
+    return f"uv run python -m {module}"
 
 
 def restart_step(manifest: ProjectManifest) -> str:
