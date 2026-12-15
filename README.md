@@ -67,11 +67,12 @@ Add features as the project grows:
 
 ```bash
 pyarch generate module book                  # /api/v1/books
+pyarch generate module book_store            # /api/v1/book-stores
 pyarch add integration auth
 pyarch generate module order --protected     # routes require a JWT
 pyarch add integration redis
 pyarch generate module author --cache        # cached reads by id
-pyarch db upgrade -m "add books, orders, authors"
+pyarch db upgrade -m "add books, book stores, orders, authors"
 ```
 
 ## Commands

@@ -25,6 +25,7 @@ RENDER_CONTEXT = {
     "module_name": "tasks",
     "model_name": "Task",
     "resource_name": "tasks",
+    "url_segment": "tasks",
     "table_name": "tasks",
     "id_type": "int",
     "cached": False,
@@ -60,6 +61,7 @@ MODULE_TEMPLATE_CONTEXT = {
     "module_name": "tasks",
     "model_name": "Task",
     "resource_name": "tasks",
+    "url_segment": "tasks",
     "table_name": "tasks",
     "id_type": "int",
     "cached": False,
@@ -124,6 +126,31 @@ def test_cached_module_templates_are_format_stable(tmp_path: Path) -> None:
         assert result.returncode == 0, (
             f"{template_name}: {result.stdout}{result.stderr}"
         )
+
+
+def test_module_templates_are_format_stable_in_every_variant(tmp_path: Path) -> None:
+    templates = (
+        "layered/module/module_schema.py.j2",
+        *CACHED_MODULE_TEMPLATES[1:],
+    )
+    for access in ("sync", "async"):
+        for cached in (False, True):
+            context = {**RENDER_CONTEXT, "access": access, "cached": cached}
+            for template_name in templates:
+                file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+                file_path.write_text(
+                    render_template(template_name, **context), encoding="utf-8"
+                )
+                result = subprocess.run(
+                    [sys.executable, "-m", "ruff", "format", "--check", str(file_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert result.returncode == 0, (
+                    f"{template_name} ({access}, cached={cached}): "
+                    f"{result.stdout}{result.stderr}"
+                )
 
 
 def test_cached_service_and_routers_use_cache_aside() -> None:

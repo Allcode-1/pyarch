@@ -112,6 +112,7 @@ def project(
         ("generate", "module", "person"),
         ("generate", "module", "news"),
         ("generate", "module", "category"),
+        ("generate", "module", "book_store"),
     ):
         run_pyarch(*command, cwd=project_dir)
 
@@ -269,7 +270,15 @@ def test_generated_module_files_follow_configured_paths(project: Project) -> Non
     app = project.directory / project.layout.application
     tests = project.directory / project.layout.tests
 
-    for module in ("book", "order", "author", "person", "news", "category"):
+    for module in (
+        "book",
+        "order",
+        "author",
+        "person",
+        "news",
+        "category",
+        "book_store",
+    ):
         assert (app / "models" / f"{module}.py").is_file()
         assert (app / "api" / "v1" / f"{module}.py").is_file()
         assert (tests / f"test_{module}.py").is_file()
@@ -313,6 +322,7 @@ def test_naming_is_visible_in_tables_and_urls(project: Project) -> None:
         "people",
         "news",
         "categories",
+        "book_stores",
         "users",
         "refresh_sessions",
     ):
@@ -328,10 +338,15 @@ def test_naming_is_visible_in_tables_and_urls(project: Project) -> None:
         "/api/v1/people/{person_id}",
         "/api/v1/news/{news_id}",
         "/api/v1/categories/{category_id}",
+        "/api/v1/book-stores/{book_store_id}",
         "/api/v1/auth/register",
     ):
         assert expected in paths, f"missing route in {paths}"
     assert "/api/v1/persons/{person_id}" not in paths
+    assert "/api/v1/book_stores/{book_store_id}" not in paths
+    for collection in ("books", "orders", "authors", "book-stores"):
+        assert f"/api/v1/{collection}" in paths, f"missing collection in {paths}"
+        assert f"/api/v1/{collection}/" not in paths, f"trailing slash in {paths}"
 
 
 def test_info_lists_modules_and_integrations(project: Project) -> None:
@@ -340,7 +355,7 @@ def test_info_lists_modules_and_integrations(project: Project) -> None:
     assert "shop" in output
     assert "sqlite" in output
     assert re.search(rf"DB access\W+{project.access}\b", output), output
-    assert "book, order, author, person, news, category" in output
+    assert "book, order, author, person, news, category, book_store" in output
     assert "auth, redis" in output
 
 
@@ -444,31 +459,38 @@ def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
 
         assert client.get("/health").status_code == 200
 
-        books = "/api/v1/books/"
-        created = client.post(books, json={"title": "E2E book"})
+        books = "/api/v1/books"
+        created = client.post(
+            books, json={"title": "E2E book"}, follow_redirects=False
+        )
         assert created.status_code == 201, created.text
         book = created.json()
         assert book["title"] == "E2E book"
 
-        got = client.get(f"{books}{book['id']}")
+        got = client.get(f"{books}/{book['id']}")
         assert got.status_code == 200 and got.json()["id"] == book["id"], got.text
 
-        listed = client.get(books)
+        listed = client.get(books, follow_redirects=False)
         assert listed.status_code == 200, listed.text
         assert [item["id"] for item in listed.json()] == [book["id"]]
 
         patched = client.patch(
-            f"{books}{book['id']}", json={"title": "Renamed book"}
+            f"{books}/{book['id']}", json={"title": "Renamed book"}
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["title"] == "Renamed book"
 
-        null_title = client.patch(f"{books}{book['id']}", json={"title": None})
+        null_title = client.patch(f"{books}/{book['id']}", json={"title": None})
         assert null_title.status_code == 422, null_title.text
 
-        deleted = client.delete(f"{books}{book['id']}")
+        unknown = client.post(books, json={"title": "Strict", "isbn": "1"})
+        assert unknown.status_code == 422, unknown.text
+        unknown_patch = client.patch(f"{books}/{book['id']}", json={"isbn": "1"})
+        assert unknown_patch.status_code == 422, unknown_patch.text
+
+        deleted = client.delete(f"{books}/{book['id']}")
         assert deleted.status_code == 204, deleted.text
-        assert client.get(f"{books}{book['id']}").status_code == 404
+        assert client.get(f"{books}/{book['id']}").status_code == 404
 
         registered = client.post(
             "/api/v1/auth/register",
@@ -489,20 +511,27 @@ def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
         assert me.status_code == 200, me.text
         assert me.json()["username"] == "e2e_user"
 
-        orders = "/api/v1/orders/"
+        orders = "/api/v1/orders"
         assert client.get(orders).status_code == 401
         order = client.post(orders, json={"title": "Guarded"}, headers=header)
         assert order.status_code == 201, order.text
         assert client.get(orders, headers=header).status_code == 200
 
-        authors = "/api/v1/authors/"
+        authors = "/api/v1/authors"
         author = client.post(authors, json={"title": "Written"})
         assert author.status_code == 201, author.text
         author_id = author.json()["id"]
-        first = client.get(f"{authors}{author_id}")
-        second = client.get(f"{authors}{author_id}")
+        first = client.get(f"{authors}/{author_id}")
+        second = client.get(f"{authors}/{author_id}")
         assert first.status_code == 200, first.text
         assert second.json() == first.json()
+
+        stores = "/api/v1/book-stores"
+        store = client.post(stores, json={"title": "Dashed"}, follow_redirects=False)
+        assert store.status_code == 201, store.text
+        listed_stores = client.get(stores, follow_redirects=False)
+        assert [item["id"] for item in listed_stores.json()] == [store.json()["id"]]
+        assert client.get("/api/v1/book_stores").status_code == 404
 
         stack.close()
         print("SMOKE_OK")

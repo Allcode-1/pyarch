@@ -227,3 +227,46 @@ def test_enable_cache_rejects_module_generated_with_other_access_mode(
 
     with pytest.raises(ValueError, match="changed after generation"):
         enable_cache("tasks", start=project)
+
+
+def test_enable_cache_multi_word_module_keeps_dashed_url(tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("book_store", start=project)
+
+    enable_cache("book_store", start=project)
+
+    test_text = read(project / "checks" / "test_book_store.py")
+    assert 'MODULE_PATH = "/api/v1/book-stores"' in test_text
+    assert "def test_book_store_get_is_cached(client, fake_cache):" in test_text
+    router_text = read(project / "backend" / "api" / "v1" / "book_store.py")
+    assert '@router.get("", response_model=list[BookStoreRead])' in router_text
+    assert load_manifest(project).state.cached_modules == ["book_store"]
+
+
+def test_enable_cache_treats_module_with_trailing_slash_routes_as_edited(
+    tmp_path: Path,
+) -> None:
+    """Modules generated before slashless collection routes no longer match."""
+
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("tasks", start=project)
+    router = project / "backend" / "api" / "v1" / "tasks.py"
+    router.write_text(
+        read(router).replace('@router.get("",', '@router.get("/",'), encoding="utf-8"
+    )
+    test_file = project / "checks" / "test_tasks.py"
+    test_file.write_text(
+        read(test_file).replace('/api/v1/tasks"', '/api/v1/tasks/"'), encoding="utf-8"
+    )
+    before = snapshot(project)
+
+    with pytest.raises(ValueError, match="changed after generation") as error:
+        enable_cache("tasks", start=project)
+
+    message = str(error.value)
+    assert "backend/api/v1/tasks.py" in message
+    assert "checks/test_tasks.py" in message
+    assert "backend/services/tasks.py" not in message
+    assert snapshot(project) == before

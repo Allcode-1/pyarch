@@ -18,6 +18,7 @@ from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
+from pyarch.generators.module.layered import url_segment
 from pyarch.services.create_module import create_module
 
 app = typer.Typer(no_args_is_help=True)
@@ -82,7 +83,7 @@ def generate_module(
         f"[green]Created module[/green] [bold]{module.module_name}[/bold]{origin}"
         f" in {module.project_root}"
     )
-    console.print(f"  [dim]/api/v1/{module.resource_name}/[/dim]")
+    console.print(f"  [dim]/api/v1/{url_segment(module.module_name)}[/dim]")
     for file_path in module.created_files:
         console.print(f"  [dim]{file_path.relative_to(module.project_root)}[/dim]")
 

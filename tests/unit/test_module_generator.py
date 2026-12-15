@@ -11,6 +11,7 @@ from pyarch.generators.module.layered import (
     pluralize_identifier,
     render_layered_module_files,
     to_pascal_case,
+    url_segment,
 )
 from pyarch.services.create_module import create_module
 
@@ -139,7 +140,7 @@ def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
         "\n"
         "v1_router.include_router(\n"
         "    inventory_item.router,\n"
-        '    prefix="/inventory_items",\n'
+        '    prefix="/inventory-items",\n'
         '    tags=["inventory_items"],\n'
         ")\n"
     )
@@ -186,7 +187,7 @@ def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
     assert (
         "v1_router.include_router(\n"
         "    inventory_item.router,\n"
-        '    prefix="/inventory_items",\n'
+        '    prefix="/inventory-items",\n'
         '    tags=["inventory_items"],\n'
         ")\n" in router_text
     )
@@ -440,3 +441,78 @@ def test_create_module_sync_manifest_generates_sync_code(tmp_path: Path) -> None
     )
     assert "async" not in service_text
     assert "from sqlalchemy.orm import Session" in service_text
+
+
+@pytest.mark.parametrize(
+    ("module_name", "expected_segment"),
+    (
+        ("book", "books"),
+        ("book_store", "book-stores"),
+        ("category", "categories"),
+        ("inventory_item", "inventory-items"),
+    ),
+)
+def test_url_segment_uses_dashes(module_name: str, expected_segment: str) -> None:
+    assert url_segment(module_name) == expected_segment
+
+
+@pytest.mark.parametrize("access", list(DatabaseAccess))
+@pytest.mark.parametrize(("protected", "cached"), MODULE_VARIANTS)
+def test_render_module_uses_slashless_dashed_collection_routes(
+    tmp_path: Path, access: DatabaseAccess, protected: bool, cached: bool
+) -> None:
+    rendered = render_layered_module_files(
+        tmp_path, "book_store", access=access, protected=protected, cached=cached
+    )
+    files = {path.parent.name: content for path, content in rendered.items()}
+
+    router = files["v1"]
+    assert '@router.get("", response_model=list[BookStoreRead])' in router
+    assert '@router.post(\n    "",' in router
+    assert '"/"' not in router
+    assert '"/{book_store_id}"' in router
+
+    assert 'MODULE_PATH = "/api/v1/book-stores"' in next(
+        content for path, content in rendered.items() if path.name.startswith("test_")
+    )
+    assert '__tablename__ = "book_stores"' in files["models"]
+
+
+@pytest.mark.parametrize("access", list(DatabaseAccess))
+@pytest.mark.parametrize(("protected", "cached"), MODULE_VARIANTS)
+def test_render_module_schemas_forbid_unknown_fields(
+    tmp_path: Path, access: DatabaseAccess, protected: bool, cached: bool
+) -> None:
+    rendered = render_layered_module_files(
+        tmp_path, "task", access=access, protected=protected, cached=cached
+    )
+    schema = next(
+        content for path, content in rendered.items() if path.parent.name == "schemas"
+    )
+    test_text = next(
+        content for path, content in rendered.items() if path.name.startswith("test_")
+    )
+
+    assert schema.count('model_config = ConfigDict(extra="forbid")') == 2
+    assert (
+        'class TaskCreate(BaseModel):\n    model_config = ConfigDict(extra="forbid")'
+        in schema
+    )
+    assert (
+        'class TaskUpdate(BaseModel):\n    model_config = ConfigDict(extra="forbid")'
+        in schema
+    )
+    assert "def test_task_create_rejects_unknown_fields(client):" in test_text
+    assert "def test_task_patch_rejects_unknown_fields(client):" in test_text
+
+
+def test_create_module_registers_dashed_url_prefix(tmp_path: Path) -> None:
+    _make_manifest_project(tmp_path)
+
+    create_module("book_store", start=tmp_path)
+
+    router_text = (tmp_path / "app" / "api" / "v1" / "router.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'prefix="/book-stores",' in router_text
+    assert 'tags=["book_stores"],' in router_text

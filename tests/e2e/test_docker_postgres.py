@@ -197,7 +197,7 @@ def test_book_module_crud_over_http(project: Project) -> None:
         f"expected exactly one new revision: {new_revisions}"
     )
 
-    collection = project.url("/api/v1/books/")
+    collection = project.url("/api/v1/books")
 
     status, first = http(
         "POST", collection, {"title": "Dune", "description": "a novel"}
@@ -231,6 +231,9 @@ def test_book_module_crud_over_http(project: Project) -> None:
 
     status, missing = http("GET", project.url(f"/api/v1/books/{book_id}"))
     assert status == 404, f"get after delete returned {status}: {missing}"
+
+    status, extra = http("POST", collection, {"title": "Strict", "isbn": "1"})
+    assert status == 422, f"unknown field returned {status}: {extra}"
 
     # Regression for bug 2: PATCH with an explicit null title must be rejected
     # instead of reaching the NOT NULL column as a 500.
@@ -338,7 +341,7 @@ def test_auth_integration_and_protected_order_module(project: Project) -> None:
     )
     assert len(revision_files(project.root) - versions_before) == 1
 
-    orders = project.url("/api/v1/orders/")
+    orders = project.url("/api/v1/orders")
     status, _ = http("GET", orders)
     assert status == 401, "protected list without a token must be rejected"
     status, _ = http("POST", orders, {"title": "First order"})
@@ -398,7 +401,7 @@ def test_redis_cached_author_module(project: Project) -> None:
     assert all(entry.get("State") == "running" for entry in services), services
 
     status, author = http(
-        "POST", project.url("/api/v1/authors/"), {"title": "Ursula Le Guin"}
+        "POST", project.url("/api/v1/authors"), {"title": "Ursula Le Guin"}
     )
     assert status == 201, f"create returned {status}: {author}"
     assert isinstance(author, dict)

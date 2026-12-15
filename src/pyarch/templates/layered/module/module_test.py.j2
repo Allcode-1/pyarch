@@ -6,7 +6,7 @@ import asyncio
 from {{ app_package }}.infra.redis.cache import cache_key
 
 {% endif %}
-MODULE_PATH = "/api/v1/{{ resource_name }}/"
+MODULE_PATH = "/api/v1/{{ url_segment }}"
 
 
 def create_{{ module_name }}(
@@ -25,14 +25,14 @@ def create_{{ module_name }}(
 def test_{{ module_name }}_crud(client):
     created = create_{{ module_name }}(client)
 
-    get_response = client.get(f"{MODULE_PATH}{created['id']}")
+    get_response = client.get(f"{MODULE_PATH}/{created['id']}")
     patch_response = client.patch(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         json={"title": "Ship API"},
     )
-    patched_get_response = client.get(f"{MODULE_PATH}{created['id']}")
-    delete_response = client.delete(f"{MODULE_PATH}{created['id']}")
-    missing_response = client.get(f"{MODULE_PATH}{created['id']}")
+    patched_get_response = client.get(f"{MODULE_PATH}/{created['id']}")
+    delete_response = client.delete(f"{MODULE_PATH}/{created['id']}")
+    missing_response = client.get(f"{MODULE_PATH}/{created['id']}")
 
     assert get_response.status_code == 200
     assert get_response.json()["id"] == created["id"]
@@ -57,7 +57,21 @@ def test_{{ resource_name }}_list_supports_pagination(client):
 def test_{{ module_name }}_patch_rejects_null_title(client):
     created = create_{{ module_name }}(client)
 
-    response = client.patch(f"{MODULE_PATH}{created['id']}", json={"title": None})
+    response = client.patch(f"{MODULE_PATH}/{created['id']}", json={"title": None})
+
+    assert response.status_code == 422
+
+
+def test_{{ module_name }}_create_rejects_unknown_fields(client):
+    response = client.post(MODULE_PATH, json={"title": "Build API", "unknown": 1})
+
+    assert response.status_code == 422
+
+
+def test_{{ module_name }}_patch_rejects_unknown_fields(client):
+    created = create_{{ module_name }}(client)
+
+    response = client.patch(f"{MODULE_PATH}/{created['id']}", json={"unknown": 1})
 
     assert response.status_code == 422
 {% if cached %}
@@ -67,13 +81,13 @@ def test_{{ module_name }}_get_is_cached(client, fake_cache):
     created = create_{{ module_name }}(client)
     key = cache_key("{{ module_name }}", created["id"])
 
-    get_response = client.get(f"{MODULE_PATH}{created['id']}")
+    get_response = client.get(f"{MODULE_PATH}/{created['id']}")
 
     assert get_response.status_code == 200
     assert {{ "asyncio.run(fake_cache.get(key))" if access == "async" else "fake_cache.get(key)" }} is not None
 
     patch_response = client.patch(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         json={"title": "Ship API"},
     )
 

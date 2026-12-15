@@ -82,7 +82,7 @@ def test_generate_module_reports_normalized_name_and_url(
     assert result.exit_code == 0, result.output
     output = " ".join(result.output.split())
     assert "Created module book_store (from 'Book-Store')" in output
-    assert "/api/v1/book_stores/" in output
+    assert "/api/v1/book-stores" in output
 
 
 def test_generate_module_suggests_db_upgrade_for_postgres(

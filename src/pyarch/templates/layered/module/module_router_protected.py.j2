@@ -34,7 +34,7 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 
 
 @router.post(
-    "/",
+    "",
     response_model={{ model_name }}Read,
     status_code=status.HTTP_201_CREATED,
 )
@@ -49,7 +49,7 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
     return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).create(payload)
 
 
-@router.get("/", response_model=list[{{ model_name }}Read])
+@router.get("", response_model=list[{{ model_name }}Read])
 {{ def_ }} list_{{ resource_name }}_router(
     user: CurrentUser,
     db: DbSession,

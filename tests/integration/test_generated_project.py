@@ -36,6 +36,7 @@ def test_generated_project_supports_module_and_auth_workflow(
     )
 
     module_files = create_module("tasks", start=project_dir).created_files
+    dashed_module_files = create_module("book_store", start=project_dir).created_files
     _, auth_files = add_integration("auth", start=project_dir)
     protected_module_files = create_module(
         "notes",
@@ -59,12 +60,13 @@ def test_generated_project_supports_module_and_auth_workflow(
     assert manifest.paths == paths
     assert manifest.database.access is access
     assert all(file_path.is_file() for file_path in module_files)
+    assert all(file_path.is_file() for file_path in dashed_module_files)
     assert all(file_path.is_file() for file_path in auth_files)
     assert all(file_path.is_file() for file_path in protected_module_files)
     assert all(file_path.is_file() for file_path in redis_files)
     assert all(file_path.is_file() for file_path in cached_module_files)
     assert all(file_path.is_file() for file_path in cached_protected_files)
-    assert manifest.state.modules == ["tasks", "notes", "books", "drafts"]
+    assert manifest.state.modules == ["tasks", "book_store", "notes", "books", "drafts"]
     assert manifest.state.integrations == ["auth", "redis"]
     assert manifest.state.cached_modules == ["books", "drafts"]
     assert manifest.state.protected_modules == ["notes", "drafts"]
@@ -75,6 +77,12 @@ def test_generated_project_supports_module_and_auth_workflow(
     assert "cache_key" in (app_dir / "services" / "books.py").read_text(
         encoding="utf-8"
     )
+    assert 'prefix="/book-stores",' in (app_dir / "api" / "v1" / "router.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'MODULE_PATH = "/api/v1/book-stores"' in (
+        project_dir / paths.tests / "test_book_store.py"
+    ).read_text(encoding="utf-8")
     assert not (project_dir / "docker-compose.yml").exists()
     assert not (project_dir / "Dockerfile").exists()
     assert (project_dir / paths.tests / "test_tasks.py").is_file()

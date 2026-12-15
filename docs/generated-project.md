@@ -73,6 +73,11 @@ the manifest.
 Module names are singular Python identifiers. PyArch derives the table and route
 names: `book` produces the `books` table and `/api/v1/books`. Names that are
 already plural (`books`, `people`, `news`) are kept as they are.
+Underscores become dashes in the URL only: `book_store` produces the
+`book_stores` table and `/api/v1/book-stores`.
+Collection routes have no trailing slash (`/api/v1/books`, not
+`/api/v1/books/`), so requests are never redirected. Create and update schemas
+reject unknown fields with a 422.
 Two modules can not share a table: `book` and `books` both map to `books`, so
 the second one is rejected. With the auth integration, names mapping to `users`
 or `refresh_sessions` are rejected as well.

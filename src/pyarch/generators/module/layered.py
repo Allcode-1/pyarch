@@ -131,6 +131,7 @@ def render_layered_module_files(
         "module_name": module_name,
         "model_name": model_name,
         "resource_name": resource_name,
+        "url_segment": url_segment(module_name),
         "table_name": resource_name,
         "id_type": "int",
         "cached": cached,
@@ -197,6 +198,16 @@ def pluralize_identifier(module_name: str) -> str:
     return f"{prefix}{separator}{plural}" if prefix else plural
 
 
+def url_segment(module_name: str) -> str:
+    """URL path segment of a module: the plural resource name with dashes."""
+
+    return dasherize(pluralize_identifier(module_name))
+
+
+def dasherize(identifier: str) -> str:
+    return identifier.replace("_", "-")
+
+
 def _pluralize_word(word: str) -> str:
     if word in IRREGULAR_PLURALS:
         return IRREGULAR_PLURALS[word]
@@ -260,7 +271,7 @@ def register_router(
         (
             "v1_router.include_router(",
             f"    {module_name}.router,",
-            f'    prefix="/{resource_name}",',
+            f'    prefix="/{dasherize(resource_name)}",',
             f'    tags=["{resource_name}"],',
             ")",
         ),

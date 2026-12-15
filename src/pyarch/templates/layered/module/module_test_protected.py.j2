@@ -12,7 +12,7 @@ from {{ app_package }}.infra.redis.cache import cache_key
 from {{ tests_dir }}.helpers import auth_headers, register_and_login
 {% endif %}
 
-MODULE_PATH = "/api/v1/{{ resource_name }}/"
+MODULE_PATH = "/api/v1/{{ url_segment }}"
 
 
 def create_{{ module_name }}(
@@ -36,24 +36,24 @@ def test_{{ module_name }}_crud(client):
     created = create_{{ module_name }}(client, access_token)
 
     get_response = client.get(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         headers=auth_headers(access_token),
     )
     patch_response = client.patch(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         json={"title": "Ship API"},
         headers=auth_headers(access_token),
     )
     patched_get_response = client.get(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         headers=auth_headers(access_token),
     )
     delete_response = client.delete(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         headers=auth_headers(access_token),
     )
     missing_response = client.get(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         headers=auth_headers(access_token),
     )
 
@@ -88,8 +88,35 @@ def test_{{ module_name }}_patch_rejects_null_title(client):
     created = create_{{ module_name }}(client, access_token)
 
     response = client.patch(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         json={"title": None},
+        headers=auth_headers(access_token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_{{ module_name }}_create_rejects_unknown_fields(client):
+    _, tokens = register_and_login(client, username="{{ module_name }}_strict")
+    access_token = tokens["access_token"]
+
+    response = client.post(
+        MODULE_PATH,
+        json={"title": "Build API", "unknown": 1},
+        headers=auth_headers(access_token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_{{ module_name }}_patch_rejects_unknown_fields(client):
+    _, tokens = register_and_login(client, username="{{ module_name }}_pedant")
+    access_token = tokens["access_token"]
+    created = create_{{ module_name }}(client, access_token)
+
+    response = client.patch(
+        f"{MODULE_PATH}/{created['id']}",
+        json={"unknown": 1},
         headers=auth_headers(access_token),
     )
 
@@ -110,7 +137,7 @@ def test_{{ module_name }}_get_is_cached(client, fake_cache):
     key = cache_key("{{ module_name }}", created["id"])
 
     get_response = client.get(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         headers=auth_headers(access_token),
     )
 
@@ -118,7 +145,7 @@ def test_{{ module_name }}_get_is_cached(client, fake_cache):
     assert {{ "asyncio.run(fake_cache.get(key))" if access == "async" else "fake_cache.get(key)" }} is not None
 
     patch_response = client.patch(
-        f"{MODULE_PATH}{created['id']}",
+        f"{MODULE_PATH}/{created['id']}",
         json={"title": "Ship API"},
         headers=auth_headers(access_token),
     )

@@ -4,11 +4,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class {{ model_name }}Create(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=1, max_length=55)
     description: str | None = Field(default=None, max_length=255)
 
 
 class {{ model_name }}Update(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = Field(default=None, min_length=1, max_length=55)
     description: str | None = Field(default=None, max_length=255)
 
