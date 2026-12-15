@@ -17,7 +17,10 @@ It is not a one-shot template: PyArch remembers what it generated in
 that already has your code in it.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Allcode-1/pyarch/main/assets/pyarch-demo.gif" alt="PyArch CLI demo" width="900">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Allcode-1/pyarch/main/assets/pyarch-demo-dark.gif">
+    <img src="https://raw.githubusercontent.com/Allcode-1/pyarch/main/assets/pyarch-demo-light.gif" alt="PyArch CLI demo" width="900">
+  </picture>
 </p>
 
 ## Why PyArch?

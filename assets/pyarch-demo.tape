@@ -1,37 +1,93 @@
-Output assets/pyarch-demo.gif
+# Shared demo script; record it through pyarch-demo-light.tape and
+# pyarch-demo-dark.tape, which set the output file and the margin colour.
 
 Set Shell "bash"
-Set Width 1100
-Set Height 650
-Set FontSize 22
-Set TypingSpeed 35ms
+Set Width 1640
+Set Height 760
+Set FontFamily "JetBrains Mono"
+Set FontSize 19
+Set LineHeight 1.25
+Set TypingSpeed 44ms
 Set CursorBlink false
-Set Theme { "name": "PyArch", "black": "#1e1e2e", "red": "#f38ba8", "green": "#a6e3a1", "yellow": "#f9e2af", "blue": "#89b4fa", "magenta": "#cba6f7", "cyan": "#94e2d5", "white": "#cdd6f4", "brightBlack": "#585b70", "brightRed": "#f38ba8", "brightGreen": "#a6e3a1", "brightYellow": "#f9e2af", "brightBlue": "#89b4fa", "brightMagenta": "#cba6f7", "brightCyan": "#94e2d5", "brightWhite": "#ffffff", "background": "#1e1e2e", "foreground": "#cdd6f4" }
+Set Theme "OneDark"
+Set Padding 28
+Set Margin 40
+Set WindowBar Colorful
+Set WindowBarSize 40
+Set BorderRadius 12
 
 Hide
-Type "rm -rf pyarch_vhs_demo"
+Type "export LANG=C.UTF-8 LC_ALL=C.UTF-8"
 Enter
+Type `export PS1=$'\[\e[2m\]\W\[\e[0m\] \[\e[35m\e[1m\]\u276f\[\e[0m\] '`
+Enter
+Type "mkdir -p /tmp/demo && cd /tmp/demo && rm -rf myapp && clear"
+Enter
+Show
+
+Type "# 1. Create a project. pyarch asks only what flags did not set"
+Enter
+Sleep 1.2s
+Type "pyarch init"
+Sleep 400ms
+Enter
+Wait+Screen@30s /Project name/
+Sleep 1.2s
+Type "myapp"
+Sleep 800ms
+Enter
+Wait+Screen@10s /Database/
+Sleep 2s
+Down
+Sleep 2s
+Enter
+Wait+Screen@10s /Database access/
+Sleep 2.4s
+Enter
+Wait+Screen@10s /Add auth/
+Sleep 2s
+Type "y"
+Wait+Screen@10s /Add redis/
+Sleep 2s
+Type "n"
+Wait+Screen@10s /Rename default folders/
+Sleep 2s
+Type "n"
+Wait+Screen@10s /Creating myapp/
+Sleep 2s
+Hide
+Wait+Screen@5m /Next steps/
+Show
+Sleep 4.8s
+
+Hide
 Type "clear"
 Enter
 Show
-
-Type "pyarch init pyarch_vhs_demo --database sqlite"
+Type "# 2. Add a CRUD module and protect its routes with auth"
 Enter
-Hide
-Wait+Screen@5m /Project created:/
-Show
+Sleep 1.2s
+Type "cd myapp"
+Enter
+Sleep 640ms
+Type "pyarch generate module book"
+Sleep 400ms
+Enter
+Wait+Screen@1m /Protect routes/
 Sleep 2s
-
-Type "cd pyarch_vhs_demo"
-Enter
-Sleep 1s
-
-Type "pyarch generate module users"
-Enter
+Type "y"
 Wait+Screen@2m /Created module/
-Sleep 2s
+Sleep 4.8s
 
-Type "pyarch info"
+Hide
+Type "clear"
 Enter
-Wait+Screen@1m /PyArch project/
-Sleep 4s
+Show
+Type "# 3. See what the project contains"
+Enter
+Sleep 1.2s
+Type "pyarch info"
+Sleep 400ms
+Enter
+Wait+Screen@1m /Integrations/
+Sleep 4.8s
