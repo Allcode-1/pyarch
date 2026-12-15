@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import auth
 
@@ -56,7 +60,9 @@ def test_auth_integration_registers_into_core_config_without_markers(
         lambda *command, cwd=None: commands.append(command),
     )
 
-    created = auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE)
+    created = auth.create_auth_integration(
+        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC
+    )
     assert created
 
     text = core_config.read_text(encoding="utf-8")
@@ -94,7 +100,9 @@ def test_auth_integration_rejects_missing_core_config(
     monkeypatch.setattr(auth, "run_command", fail_on_command)
 
     with pytest.raises(FileNotFoundError, match="core"):
-        auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE)
+        auth.create_auth_integration(
+            tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC
+        )
 
 
 def build_skeleton(project_dir: Path, paths: ProjectPaths) -> None:
@@ -134,7 +142,9 @@ def test_auth_integration_uses_custom_project_paths(
         lambda *command, cwd=None: commands.append(command),
     )
 
-    created = auth.create_auth_integration(tmp_path, DatabaseEngine.SQLITE, paths=paths)
+    created = auth.create_auth_integration(
+        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC, paths=paths
+    )
     assert created
 
     python_files = sorted(
@@ -170,3 +180,45 @@ def test_auth_integration_uses_custom_project_paths(
 
     test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
     assert "from checks.helpers import" in test_auth
+    assert "async def" not in (tmp_path / "backend" / "auth" / "service.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_auth_integration_async_generates_async_session_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    build_skeleton(tmp_path, paths)
+    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+
+    auth.create_auth_integration(
+        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.ASYNC, paths=paths
+    )
+
+    auth_path = tmp_path / "backend" / "auth"
+    sources = {
+        name: (auth_path / name).read_text(encoding="utf-8")
+        for name in ("dependencies.py", "routes.py", "service.py")
+    }
+    for name, source in sources.items():
+        ast.parse(source)
+        assert "from sqlalchemy.ext.asyncio import AsyncSession" in source, name
+        assert "from sqlalchemy.orm import Session" not in source, name
+
+    service = sources["service.py"]
+    assert "from starlette.concurrency import run_in_threadpool" in service
+    assert "await run_in_threadpool(" in service
+    assert "async def register_user(" in service
+    assert "await db.commit()" in service
+    assert "\n    db.commit()" not in service
+    assert "async def get_current_user(" in sources["dependencies.py"]
+    assert "await db.get(User, int(user_id))" in sources["dependencies.py"]
+    routes = sources["routes.py"]
+    assert "Annotated[AsyncSession, Depends(get_db)]" in routes
+    assert "\ndef " not in routes
+    assert "return await auth_service.login_user(username, password, db)" in routes
+
+    test_auth = (tmp_path / "checks" / "test_auth.py").read_text(encoding="utf-8")
+    ast.parse(test_auth)
+    assert "async def" not in test_auth

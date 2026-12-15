@@ -1,7 +1,14 @@
+{% set is_async = access == "async" %}
+{% set def_ = "async def" if is_async else "def" %}
+{% set await_ = "await " if is_async else "" %}
 {% if cached %}
 from pydantic import ValidationError
 {% endif %}
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
 from sqlalchemy.orm import Session
+{% endif %}
 
 from {{ app_package }}.core.errors import AppError
 {% if cached %}
@@ -25,53 +32,53 @@ CACHE_NAMESPACE = "{{ module_name }}"
 
 
 class {{ model_name }}Service:
-    def __init__(self, db: Session{% if cached %}, cache: Cache{% endif %}):
+    def __init__(self, db: {{ "AsyncSession" if is_async else "Session" }}{% if cached %}, cache: Cache{% endif %}):
         self.db = db
 {% if cached %}
         self.cache = cache
 {% endif %}
         self.repository = {{ model_name }}Repository(db)
 
-    def create(self, payload: {{ model_name }}Create) -> {{ model_name }}:
+    {{ def_ }} create(self, payload: {{ model_name }}Create) -> {{ model_name }}:
         {{ module_name }} = self.repository.create(
             title=payload.title,
             description=payload.description,
         )
 
-        self.db.commit()
-        self.db.refresh({{ module_name }})
+        {{ await_ }}self.db.commit()
+        {{ await_ }}self.db.refresh({{ module_name }})
 
         return {{ module_name }}
 
-    def list(
+    {{ def_ }} list(
         self,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[{{ model_name }}]:
-        return self.repository.list(limit, offset)
+        return {{ await_ }}self.repository.list(limit, offset)
 {% if cached %}
 
-    def get(self, {{ module_name }}_id: int) -> {{ model_name }}Read:
+    {{ def_ }} get(self, {{ module_name }}_id: int) -> {{ model_name }}Read:
         key = cache_key(CACHE_NAMESPACE, {{ module_name }}_id)
-        cached = self.cache.get(key)
+        cached = {{ await_ }}self.cache.get(key)
         if cached is not None:
             try:
                 return {{ model_name }}Read.model_validate_json(cached)
             except ValidationError:
                 # Schema changed since the entry was written: drop it, reload.
-                self.cache.delete(key)
+                {{ await_ }}self.cache.delete(key)
 
-        {{ module_name }} = self.repository.get_by_id({{ module_name }}_id)
+        {{ module_name }} = {{ await_ }}self.repository.get_by_id({{ module_name }}_id)
         if {{ module_name }} is None:
             raise AppError(404, "{{ model_name }} not found")
 
         result = {{ model_name }}Read.model_validate({{ module_name }})
-        self.cache.set(key, result.model_dump_json())
+        {{ await_ }}self.cache.set(key, result.model_dump_json())
         return result
 {% else %}
 
-    def get(self, {{ module_name }}_id: int) -> {{ model_name }}:
-        {{ module_name }} = self.repository.get_by_id({{ module_name }}_id)
+    {{ def_ }} get(self, {{ module_name }}_id: int) -> {{ model_name }}:
+        {{ module_name }} = {{ await_ }}self.repository.get_by_id({{ module_name }}_id)
 
         if {{ module_name }} is None:
             raise AppError(404, "{{ model_name }} not found")
@@ -79,12 +86,12 @@ class {{ model_name }}Service:
         return {{ module_name }}
 {% endif %}
 
-    def update(
+    {{ def_ }} update(
         self,
         payload: {{ model_name }}Update,
         {{ module_name }}_id: int,
     ) -> {{ model_name }}:
-        {{ module_name }} = self.repository.get_by_id({{ module_name }}_id)
+        {{ module_name }} = {{ await_ }}self.repository.get_by_id({{ module_name }}_id)
 
         if {{ module_name }} is None:
             raise AppError(404, "{{ model_name }} not found")
@@ -95,22 +102,22 @@ class {{ model_name }}Service:
             updated_fields,
         )
 
-        self.db.commit()
+        {{ await_ }}self.db.commit()
 {% if cached %}
-        self.cache.delete(cache_key(CACHE_NAMESPACE, {{ module_name }}_id))
+        {{ await_ }}self.cache.delete(cache_key(CACHE_NAMESPACE, {{ module_name }}_id))
 {% endif %}
-        self.db.refresh({{ module_name }})
+        {{ await_ }}self.db.refresh({{ module_name }})
 
         return {{ module_name }}
 
-    def delete(self, {{ module_name }}_id: int) -> None:
-        {{ module_name }} = self.repository.get_by_id({{ module_name }}_id)
+    {{ def_ }} delete(self, {{ module_name }}_id: int) -> None:
+        {{ module_name }} = {{ await_ }}self.repository.get_by_id({{ module_name }}_id)
 
         if {{ module_name }} is None:
             raise AppError(404, "{{ model_name }} not found")
 
-        self.repository.delete({{ module_name }})
-        self.db.commit()
+        {{ await_ }}self.repository.delete({{ module_name }})
+        {{ await_ }}self.db.commit()
 {% if cached %}
-        self.cache.delete(cache_key(CACHE_NAMESPACE, {{ module_name }}_id))
+        {{ await_ }}self.cache.delete(cache_key(CACHE_NAMESPACE, {{ module_name }}_id))
 {% endif %}

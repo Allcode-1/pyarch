@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 import pyarch.services.create_project as create_project_service
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 
 
 def test_create_project_removes_staging_directory_after_failure(
@@ -15,6 +15,7 @@ def test_create_project_removes_staging_directory_after_failure(
         project_name: str,
         database: DatabaseEngine,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> Path:
         project_dir.mkdir()
@@ -47,6 +48,7 @@ def test_create_project_publishes_completed_staging_directory(
         project_name: str,
         database: DatabaseEngine,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> Path:
         project_dir.mkdir()
@@ -56,6 +58,7 @@ def test_create_project_publishes_completed_staging_directory(
         project_dir: Path,
         _database: DatabaseEngine,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> None:
         (project_dir / paths.application).mkdir()
@@ -70,6 +73,7 @@ def test_create_project_publishes_completed_staging_directory(
         _project_name: str,
         _database: str,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> None:
         (project_dir / "README.md").touch()
@@ -79,6 +83,8 @@ def test_create_project_publishes_completed_staging_directory(
         _project_name: str,
         _database: DatabaseEngine,
         paths: ProjectPaths,
+        *,
+        access: DatabaseAccess,
     ) -> None:
         assert paths.application == "app"
         (project_dir / "pyarch.toml").touch()
@@ -174,6 +180,7 @@ def test_create_project_threads_custom_paths(
         project_name: str,
         database: DatabaseEngine,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> Path:
         seen.append(paths)
@@ -184,6 +191,7 @@ def test_create_project_threads_custom_paths(
         project_dir: Path,
         _database: DatabaseEngine,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> None:
         seen.append(paths)
@@ -193,6 +201,7 @@ def test_create_project_threads_custom_paths(
         _project_name: str,
         _database: str,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths,
     ) -> None:
         seen.append(paths)
@@ -203,6 +212,8 @@ def test_create_project_threads_custom_paths(
         _project_name: str,
         _database: DatabaseEngine,
         paths: ProjectPaths,
+        *,
+        access: DatabaseAccess,
     ) -> None:
         seen.append(paths)
         (project_dir / "pyarch.toml").touch()
@@ -232,3 +243,88 @@ def test_create_project_threads_custom_paths(
 
     assert project_dir == tmp_path / "demo"
     assert seen == [paths, paths, paths, paths]
+
+
+@pytest.mark.parametrize(
+    ("access_argument", "expected"),
+    [
+        (None, DatabaseAccess.ASYNC),
+        (DatabaseAccess.SYNC, DatabaseAccess.SYNC),
+        ("async", DatabaseAccess.ASYNC),
+    ],
+)
+def test_create_project_threads_database_access(
+    access_argument: DatabaseAccess | str | None,
+    expected: DatabaseAccess,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, DatabaseAccess] = {}
+
+    def create_base_dir(
+        project_dir: Path,
+        project_name: str,
+        database: DatabaseEngine,
+        *,
+        access: DatabaseAccess,
+        paths: ProjectPaths,
+    ) -> Path:
+        seen["base"] = access
+        project_dir.mkdir()
+        return project_dir
+
+    def create_layered_project(
+        project_dir: Path,
+        _database: DatabaseEngine,
+        *,
+        access: DatabaseAccess,
+        paths: ProjectPaths,
+    ) -> None:
+        seen["layered"] = access
+
+    def create_readme_file(
+        project_dir: Path,
+        _project_name: str,
+        _database: str,
+        *,
+        access: DatabaseAccess,
+        paths: ProjectPaths,
+    ) -> None:
+        seen["readme"] = access
+
+    def create_manifest(
+        project_dir: Path,
+        _project_name: str,
+        _database: DatabaseEngine,
+        paths: ProjectPaths,
+        *,
+        access: DatabaseAccess,
+    ) -> None:
+        seen["manifest"] = access
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(create_project_service, "create_base_dir", create_base_dir)
+    monkeypatch.setattr(
+        create_project_service, "create_layered_project", create_layered_project
+    )
+    monkeypatch.setattr(
+        create_project_service, "create_readme_file", create_readme_file
+    )
+    monkeypatch.setattr(create_project_service, "create_manifest", create_manifest)
+    monkeypatch.setattr(
+        create_project_service, "run_command", lambda *_args, **_kwargs: None
+    )
+
+    if access_argument is None:
+        create_project_service.create_project("demo", DatabaseEngine.SQLITE)
+    else:
+        create_project_service.create_project(
+            "demo", DatabaseEngine.SQLITE, access=access_argument
+        )
+
+    assert seen == {
+        "base": expected,
+        "layered": expected,
+        "readme": expected,
+        "manifest": expected,
+    }

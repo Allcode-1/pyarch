@@ -103,7 +103,7 @@ def legacy_file(tmp_path: Path) -> Path:
 
 
 def rendered_compose() -> str:
-    return render_template("project/base/docker-compose.postgres.yml.j2")
+    return render_template("project/base/docker-compose.postgres.yml.j2", access="sync")
 
 
 def _written(tmp_path: Path, text: str) -> Path:

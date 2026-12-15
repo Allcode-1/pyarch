@@ -1,10 +1,19 @@
+{% set is_async = access == "async" %}
+{% set def_kw = "async def" if is_async else "def" %}
+{% set aw = "await " if is_async else "" %}
+{% set db_type = "AsyncSession" if is_async else "Session" %}
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import HTTPException, status
 from jwt.exceptions import InvalidTokenError
 from sqlalchemy import select, update
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
+{% else %}
 from sqlalchemy.orm import Session
+{% endif %}
 
 from {{ app_package }}.auth import utils as auth_utils
 from {{ app_package }}.auth.schemas import TokenPair, UserCreate
@@ -36,8 +45,8 @@ def decode_refresh_payload(refresh_token: str) -> dict:
     return token_payload
 
 
-def get_refresh_session(
-    db: Session,
+{{ def_kw }} get_refresh_session(
+    db: {{ db_type }},
     jti: str,
     *,
     lock: bool = False,
@@ -46,7 +55,7 @@ def get_refresh_session(
     if lock:
         statement = statement.with_for_update()
 
-    refresh_session = db.scalar(statement)
+    refresh_session = {{ aw }}db.scalar(statement)
 
     if not refresh_session:
         raise invalid_token_error()
@@ -54,9 +63,9 @@ def get_refresh_session(
     return refresh_session
 
 
-def create_token_pair(
+{{ def_kw }} create_token_pair(
     user: User,
-    db: Session,
+    db: {{ db_type }},
     family_id: str | None = None,
 ) -> TokenPair:
     access_token = create_access_token(user)
@@ -70,13 +79,13 @@ def create_token_pair(
     )
 
     db.add(refresh_session)
-    db.commit()
+    {{ aw }}db.commit()
 
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 
-def register_user(payload: UserCreate, db: Session) -> User:
-    existing_user = db.scalar(
+{{ def_kw }} register_user(payload: UserCreate, db: {{ db_type }}) -> User:
+    existing_user = {{ aw }}db.scalar(
         select(User).where(
             (User.username == payload.username) | (User.email == payload.email)
         )
@@ -88,21 +97,34 @@ def register_user(payload: UserCreate, db: Session) -> User:
             detail="Username or email are already taken",
         )
 
+{% if is_async %}
+    # bcrypt is CPU-bound: keep it off the event loop.
+    hashed_password = await run_in_threadpool(
+        auth_utils.hash_password, payload.password
+    )
+
+    user = User(
+        username=payload.username,
+        email=payload.email,
+        hashed_password=hashed_password,
+    )
+{% else %}
     user = User(
         username=payload.username,
         email=payload.email,
         hashed_password=auth_utils.hash_password(payload.password),
     )
+{% endif %}
 
     db.add(user)
-    db.commit()
-    db.refresh(user)
+    {{ aw }}db.commit()
+    {{ aw }}db.refresh(user)
 
     return user
 
 
-def authenticate_user(username: str, password: str, db: Session) -> User:
-    user = db.scalar(select(User).where(User.username == username))
+{{ def_kw }} authenticate_user(username: str, password: str, db: {{ db_type }}) -> User:
+    user = {{ aw }}db.scalar(select(User).where(User.username == username))
 
     if not user:
         raise HTTPException(
@@ -111,7 +133,14 @@ def authenticate_user(username: str, password: str, db: Session) -> User:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+{% if is_async %}
+    password_is_valid = await run_in_threadpool(
+        auth_utils.validate_password, password, user.hashed_password
+    )
+    if not password_is_valid:
+{% else %}
     if not auth_utils.validate_password(password, user.hashed_password):
+{% endif %}
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -127,32 +156,37 @@ def authenticate_user(username: str, password: str, db: Session) -> User:
     return user
 
 
-def login_user(username: str, password: str, db: Session) -> TokenPair:
-    user = authenticate_user(username, password, db)
-    return create_token_pair(user, db)
+{{ def_kw }} login_user(username: str, password: str, db: {{ db_type }}) -> TokenPair:
+    user = {{ aw }}authenticate_user(username, password, db)
+    return {{ aw }}create_token_pair(user, db)
 
 
-def list_users(db: Session) -> list[User]:
+{{ def_kw }} list_users(db: {{ db_type }}) -> list[User]:
+{% if is_async %}
+    result = await db.scalars(select(User).order_by(User.id))
+    return list(result.all())
+{% else %}
     return list(db.scalars(select(User).order_by(User.id)).all())
+{% endif %}
 
 
-def logout_user(refresh_token: str, db: Session) -> dict[str, str]:
+{{ def_kw }} logout_user(refresh_token: str, db: {{ db_type }}) -> dict[str, str]:
     token_payload = decode_refresh_payload(refresh_token)
-    refresh_session = get_refresh_session(db, token_payload["jti"])
+    refresh_session = {{ aw }}get_refresh_session(db, token_payload["jti"])
 
     refresh_session.revoked_at = datetime.now(UTC)
-    db.commit()
+    {{ aw }}db.commit()
 
     return {"message": "Logged out"}
 
 
-def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
+{{ def_kw }} refresh_tokens(refresh_token: str, db: {{ db_type }}) -> TokenPair:
     token_payload = decode_refresh_payload(refresh_token)
-    refresh_session = get_refresh_session(db, token_payload["jti"], lock=True)
+    refresh_session = {{ aw }}get_refresh_session(db, token_payload["jti"], lock=True)
 
     if refresh_session.revoked_at is not None:
         now = datetime.now(UTC)
-        db.execute(
+        {{ aw }}db.execute(
             update(RefreshSession)
             .where(
                 RefreshSession.family_id == refresh_session.family_id,
@@ -160,7 +194,7 @@ def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
             )
             .values(revoked_at=now)
         )
-        db.commit()
+        {{ aw }}db.commit()
         raise invalid_token_error()
 
     expires_at = refresh_session.expires_at
@@ -177,7 +211,7 @@ def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
         raise invalid_token_error()
 
     try:
-        user = db.get(User, int(user_id))
+        user = {{ aw }}db.get(User, int(user_id))
     except (TypeError, ValueError) as error:
         raise invalid_token_error() from error
 
@@ -186,4 +220,4 @@ def refresh_tokens(refresh_token: str, db: Session) -> TokenPair:
 
     refresh_session.revoked_at = now
 
-    return create_token_pair(user, db, family_id=refresh_session.family_id)
+    return {{ aw }}create_token_pair(user, db, family_id=refresh_session.family_id)

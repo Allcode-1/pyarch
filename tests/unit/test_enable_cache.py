@@ -1,10 +1,11 @@
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.generators.module.layered import render_layered_module_files
 from pyarch.services.create_module import create_module
 from pyarch.services.enable_cache import enable_cache
@@ -20,7 +21,11 @@ def forbid_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", fail)
 
 
-def make_project(project_dir: Path, integrations: tuple[str, ...]) -> None:
+def make_project(
+    project_dir: Path,
+    integrations: tuple[str, ...],
+    access: DatabaseAccess = DatabaseAccess.SYNC,
+) -> None:
     app_dir = project_dir / PATHS.application
     models_init = app_dir / "models" / "__init__.py"
     models_init.parent.mkdir(parents=True, exist_ok=True)
@@ -40,7 +45,9 @@ def make_project(project_dir: Path, integrations: tuple[str, ...]) -> None:
         "# pyarch:router-includes\n",
         encoding="utf-8",
     )
-    manifest = create_manifest(project_dir, "demo", DatabaseEngine.SQLITE, PATHS)
+    manifest = create_manifest(
+        project_dir, "demo", DatabaseEngine.SQLITE, PATHS, access=access
+    )
     manifest.state.integrations.extend(integrations)
     save_manifest(project_dir, manifest)
 
@@ -50,10 +57,19 @@ def read(path: Path) -> str:
 
 
 def cached_module_files(
-    project_dir: Path, module_name: str, *, protected: bool = False
+    project_dir: Path,
+    module_name: str,
+    *,
+    protected: bool = False,
+    access: DatabaseAccess = DatabaseAccess.SYNC,
 ) -> tuple[Path, ...]:
     rendered = render_layered_module_files(
-        project_dir, module_name, protected=protected, cached=True, paths=PATHS
+        project_dir,
+        module_name,
+        access=access,
+        protected=protected,
+        cached=True,
+        paths=PATHS,
     )
     return tuple(rendered)
 
@@ -154,4 +170,60 @@ def test_enable_cache_rejects_already_cached_module(tmp_path: Path) -> None:
     create_module("tasks", start=project, cached=True)
 
     with pytest.raises(ValueError, match="already uses Redis caching"):
+        enable_cache("tasks", start=project)
+
+
+def test_enable_cache_async_project_matches_fresh_cached_generation(
+    tmp_path: Path,
+) -> None:
+    access = DatabaseAccess.ASYNC
+    project = tmp_path / "live"
+    make_project(project, ("redis",), access)
+    create_module("tasks", start=project)
+    assert "async def create(" in read(project / "backend" / "services" / "tasks.py")
+
+    reference = tmp_path / "reference"
+    make_project(reference, ("redis",), access)
+    create_module("tasks", start=reference, cached=True)
+
+    enable_cache("tasks", start=project)
+
+    for enabled_file in cached_module_files(project, "tasks", access=access):
+        reference_file = reference / enabled_file.relative_to(project)
+        assert read(enabled_file) == read(reference_file), enabled_file
+    service_text = read(project / "backend" / "services" / "tasks.py")
+    assert "await self.cache.get(key)" in service_text
+    assert load_manifest(project).state.cached_modules == ["tasks"]
+
+
+def test_enable_cache_async_protected_module(tmp_path: Path) -> None:
+    access = DatabaseAccess.ASYNC
+    project = tmp_path / "live"
+    make_project(project, ("redis", "auth"), access)
+    create_module("tasks", start=project, protected=True)
+
+    reference = tmp_path / "reference"
+    make_project(reference, ("redis", "auth"), access)
+    create_module("tasks", start=reference, protected=True, cached=True)
+
+    enable_cache("tasks", start=project)
+
+    for enabled_file in cached_module_files(
+        project, "tasks", protected=True, access=access
+    ):
+        reference_file = reference / enabled_file.relative_to(project)
+        assert read(enabled_file) == read(reference_file), enabled_file
+
+
+def test_enable_cache_rejects_module_generated_with_other_access_mode(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",), DatabaseAccess.SYNC)
+    create_module("tasks", start=project)
+    manifest = load_manifest(project)
+    manifest.database = replace(manifest.database, access=DatabaseAccess.ASYNC)
+    save_manifest(project, manifest)
+
+    with pytest.raises(ValueError, match="changed after generation"):
         enable_cache("tasks", start=project)

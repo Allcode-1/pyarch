@@ -2,7 +2,7 @@ import keyword
 import re
 from pathlib import Path
 
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.common.source_edit import (
@@ -23,6 +23,7 @@ def create_layered_module(
     module_name: str,
     database: DatabaseEngine | str = DatabaseEngine.POSTGRES,
     *,
+    access: DatabaseAccess,
     protected: bool = False,
     cached: bool = False,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
@@ -41,6 +42,7 @@ def create_layered_module(
     rendered_files = render_layered_module_files(
         project_dir,
         module_name,
+        access=access,
         protected=protected,
         cached=cached,
         paths=paths,
@@ -76,6 +78,7 @@ def render_layered_module_files(
     project_dir: Path,
     module_name: str,
     *,
+    access: DatabaseAccess,
     protected: bool = False,
     cached: bool = False,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
@@ -131,6 +134,7 @@ def render_layered_module_files(
         "table_name": resource_name,
         "id_type": "int",
         "cached": cached,
+        "access": DatabaseAccess(access).value,
     }
 
     return {

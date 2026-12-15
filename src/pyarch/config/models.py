@@ -15,6 +15,7 @@ class DatabaseEngine(StrEnum):
 
 class DatabaseAccess(StrEnum):
     SYNC = "sync"
+    ASYNC = "async"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +27,7 @@ class ProjectSettings:
 @dataclass(frozen=True, slots=True)
 class DatabaseSettings:
     engine: DatabaseEngine
-    access: DatabaseAccess = DatabaseAccess.SYNC
+    access: DatabaseAccess = DatabaseAccess.ASYNC
 
 
 @dataclass(frozen=True, slots=True)

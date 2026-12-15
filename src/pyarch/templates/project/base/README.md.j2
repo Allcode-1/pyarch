@@ -37,3 +37,36 @@ SQLite projects use a local database only. Docker Compose and `pyarch db`
 lifecycle commands are available for PostgreSQL projects. Run SQLite migrations
 directly with Alembic when needed.
 {% endif %}
+{% if access == "async" %}
+
+## Async database access
+
+The project has a single async SQLAlchemy engine (`{{ app_package }}/db/session.py`),
+and routes, services and repositories are `async def`. Do not add a second,
+synchronous engine.
+
+Call blocking code from async code explicitly:
+
+- Synchronous libraries (CPU-bound or blocking I/O such as password hashing) run in
+  a worker thread:
+
+  ```python
+  from starlette.concurrency import run_in_threadpool
+
+  result = await run_in_threadpool(blocking_function, argument)
+  ```
+
+- Legacy synchronous ORM code that expects a `Session` runs on the same engine via
+  `AsyncSession.run_sync`:
+
+  ```python
+  def legacy_query(session: Session) -> list[Item]:
+      return list(session.scalars(select(Item)))
+
+
+  items = await async_session.run_sync(legacy_query)
+  ```
+
+Lazy loading of relationships is not available on `AsyncSession`; load related
+rows explicitly (`selectinload`, `joinedload`) in the query.
+{% endif %}

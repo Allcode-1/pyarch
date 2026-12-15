@@ -4,10 +4,16 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseEngine, ProjectManifest, ProjectPaths
+from pyarch.config.models import (
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectManifest,
+    ProjectPaths,
+)
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
-from pyarch.generators.integration import auth, registry
+from pyarch.generators.integration import auth, redis, registry
 from pyarch.generators.integration.auth import AUTH_SPEC
+from pyarch.generators.integration.redis import REDIS_SPEC
 from pyarch.generators.integration.registry import get_integration
 from pyarch.generators.integration.spec import IntegrationSpec
 from pyarch.services.add_integration import add_integration
@@ -16,10 +22,13 @@ from pyarch.services.add_integration import add_integration
 def make_project(
     tmp_path: Path,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+    access: DatabaseAccess = DatabaseAccess.SYNC,
 ) -> tuple[Path, ProjectManifest]:
     project_root = tmp_path / "demo"
     project_root.mkdir()
-    create_manifest(project_root, "demo", DatabaseEngine.SQLITE, paths=paths)
+    create_manifest(
+        project_root, "demo", DatabaseEngine.SQLITE, paths=paths, access=access
+    )
     return project_root, load_manifest(project_root)
 
 
@@ -165,20 +174,23 @@ def test_auth_spec_tracks_manifest_paths(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("access", [DatabaseAccess.SYNC, DatabaseAccess.ASYNC])
 def test_auth_spec_generate_delegates_to_create_auth_integration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    access: DatabaseAccess,
 ) -> None:
-    project_root, manifest = make_project(tmp_path)
-    calls: list[tuple[Path, DatabaseEngine, ProjectPaths]] = []
+    project_root, manifest = make_project(tmp_path, access=access)
+    calls: list[tuple[Path, DatabaseEngine, DatabaseAccess, ProjectPaths]] = []
 
     def fake_create(
         project_dir: Path,
         database: DatabaseEngine | str,
         *,
+        access: DatabaseAccess,
         paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
     ) -> tuple[Path, ...]:
-        calls.append((project_dir, DatabaseEngine(database), paths))
+        calls.append((project_dir, DatabaseEngine(database), access, paths))
         return (project_dir / "made.py",)
 
     monkeypatch.setattr(auth, "create_auth_integration", fake_create)
@@ -186,4 +198,32 @@ def test_auth_spec_generate_delegates_to_create_auth_integration(
     created = AUTH_SPEC.generate(project_root, manifest)
 
     assert created == (project_root / "made.py",)
-    assert calls == [(project_root, DatabaseEngine.SQLITE, manifest.paths)]
+    assert calls == [(project_root, DatabaseEngine.SQLITE, access, manifest.paths)]
+
+
+@pytest.mark.parametrize("access", [DatabaseAccess.SYNC, DatabaseAccess.ASYNC])
+def test_redis_spec_generate_passes_manifest_access(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    access: DatabaseAccess,
+) -> None:
+    project_root, manifest = make_project(tmp_path, access=access)
+    calls: list[DatabaseAccess] = []
+
+    def fake_create(
+        project_dir: Path,
+        *,
+        project_name: str,
+        access: DatabaseAccess,
+        paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+        compose_api_service: str | None = None,
+    ) -> tuple[Path, ...]:
+        calls.append(access)
+        return (project_dir / "made.py",)
+
+    monkeypatch.setattr(redis, "create_redis_integration", fake_create)
+
+    created = REDIS_SPEC.generate(project_root, manifest)
+
+    assert created == (project_root / "made.py",)
+    assert calls == [access]

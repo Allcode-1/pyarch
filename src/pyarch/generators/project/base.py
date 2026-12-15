@@ -4,7 +4,7 @@ Create a base for any project.
 
 from pathlib import Path
 
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
@@ -26,6 +26,7 @@ def create_base_dir(
     project_name: str,
     database: DatabaseEngine,
     *,
+    access: DatabaseAccess,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> Path:
 
@@ -52,10 +53,10 @@ def create_base_dir(
     if database is DatabaseEngine.POSTGRES:
         create_dockerfile(project_dir, paths=paths)
         create_dockerignore(project_dir, paths=paths)
-        create_docker_compose(project_dir)
+        create_docker_compose(project_dir, access=access)
 
     create_ruff_config(project_dir, paths=paths)
-    create_ci_workflow(project_dir, database, paths=paths)
+    create_ci_workflow(project_dir, database, access=access, paths=paths)
 
     # docs
     create_docs_dir(project_dir)
@@ -89,10 +90,11 @@ def create_dockerignore(
     )
 
 
-def create_docker_compose(project_dir: Path) -> None:
+def create_docker_compose(project_dir: Path, *, access: DatabaseAccess) -> None:
     create_file_from_template(
         template_name="project/base/docker-compose.postgres.yml.j2",
         output_path=project_dir / "docker-compose.yml",
+        access=access.value,
     )
 
 
@@ -113,6 +115,7 @@ def create_ci_workflow(
     project_dir: Path,
     database: DatabaseEngine,
     *,
+    access: DatabaseAccess,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> None:
     create_file_from_template(
@@ -122,6 +125,7 @@ def create_ci_workflow(
         tests_dir=paths.tests,
         python_version=PROJECT_PYTHON_VERSION,
         database=database.value,
+        access=access.value,
     )
 
 
@@ -136,6 +140,7 @@ def create_readme_file(
     project_name: str,
     database: str,
     *,
+    access: DatabaseAccess,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> None:
     create_file_from_template(
@@ -143,5 +148,6 @@ def create_readme_file(
         output_path=project_dir / "README.md",
         project_name=project_name,
         database=database,
+        access=access.value,
         app_package=paths.application,
     )

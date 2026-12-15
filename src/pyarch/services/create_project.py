@@ -4,7 +4,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from pyarch.config.manifest import MANIFEST_NAME, create_manifest, find_project_root
-from pyarch.config.models import DatabaseEngine, ProjectPaths, validate_project_paths
+from pyarch.config.models import (
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+    validate_project_paths,
+)
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.project.base import create_base_dir, create_readme_file
@@ -18,9 +23,11 @@ def create_project(
     project_name: str,
     database: DatabaseEngine | str = DatabaseEngine.POSTGRES,
     *,
+    access: DatabaseAccess | str = DatabaseAccess.ASYNC,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> Path:
     database = DatabaseEngine(database)
+    access = DatabaseAccess(access)
     validate_project_paths(paths)
     if not PROJECT_NAME_PATTERN.fullmatch(project_name):
         raise ValueError(
@@ -46,10 +53,14 @@ def create_project(
     published = False
 
     try:
-        create_base_dir(staging_dir, project_dir.name, database, paths=paths)
-        create_layered_project(staging_dir, database, paths=paths)
-        create_readme_file(staging_dir, project_name, database.value, paths=paths)
-        create_manifest(staging_dir, project_name, database, paths)
+        create_base_dir(
+            staging_dir, project_dir.name, database, access=access, paths=paths
+        )
+        create_layered_project(staging_dir, database, access=access, paths=paths)
+        create_readme_file(
+            staging_dir, project_name, database.value, access=access, paths=paths
+        )
+        create_manifest(staging_dir, project_name, database, paths, access=access)
         staging_dir.rename(project_dir)
         published = True
         run_command("uv", "sync", "--reinstall", cwd=project_dir)

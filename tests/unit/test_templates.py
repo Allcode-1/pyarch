@@ -3,7 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pyarch.config.models import DatabaseEngine
+from pyarch.config.models import DatabaseAccess, DatabaseEngine
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration.auth import register_auth_settings
 from pyarch.generators.module.layered import register_model, register_router
@@ -20,6 +20,7 @@ RENDER_CONTEXT = {
     "migrations_dir": "db/migrations",
     "project_name": "demo",
     "database": "postgres",
+    "access": "sync",
     "python_version": "3.13",
     "module_name": "tasks",
     "model_name": "Task",
@@ -248,7 +249,9 @@ def test_ruff_config_without_migrations_drops_exclude() -> None:
 
 
 def test_compose_templates_do_not_manage_migrations() -> None:
-    postgres_compose = render_template("project/base/docker-compose.postgres.yml.j2")
+    postgres_compose = render_template(
+        "project/base/docker-compose.postgres.yml.j2", access="sync"
+    )
     assert "alembic revision" not in postgres_compose
     assert "alembic upgrade" not in postgres_compose
     assert "migrate:" not in postgres_compose
@@ -264,7 +267,7 @@ def test_postgres_compose_and_dockerignore_are_generated(
     postgres_dir = tmp_path / "postgres"
     postgres_dir.mkdir()
 
-    create_docker_compose(postgres_dir)
+    create_docker_compose(postgres_dir, access=DatabaseAccess.SYNC)
     create_dockerignore(postgres_dir)
     create_ruff_config(postgres_dir)
 
@@ -279,7 +282,7 @@ def test_postgres_compose_and_dockerignore_are_generated(
 
 
 def test_generated_ci_runs_only_lint_and_tests(tmp_path: Path) -> None:
-    create_ci_workflow(tmp_path, DatabaseEngine.SQLITE)
+    create_ci_workflow(tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC)
 
     workflow = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
@@ -298,7 +301,7 @@ def test_generated_ci_runs_only_lint_and_tests(tmp_path: Path) -> None:
 
 
 def test_generated_postgres_ci_starts_database_service(tmp_path: Path) -> None:
-    create_ci_workflow(tmp_path, DatabaseEngine.POSTGRES)
+    create_ci_workflow(tmp_path, DatabaseEngine.POSTGRES, access=DatabaseAccess.SYNC)
 
     workflow = (tmp_path / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
@@ -310,3 +313,137 @@ def test_generated_postgres_ci_starts_database_service(tmp_path: Path) -> None:
         "TEST_DATABASE_URL: "
         "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/app_test"
     ) in workflow
+
+
+ASYNC_PROJECT_PYTHON_TEMPLATES = (
+    "project/base/conftest.py.j2",
+    "layered/alembic_env.py.j2",
+    "layered/session.py.j2",
+)
+
+
+def test_async_project_python_templates_compile() -> None:
+    for database in ("postgres", "sqlite"):
+        context = {**RENDER_CONTEXT, "database": database, "access": "async"}
+        for template_name in ASYNC_PROJECT_PYTHON_TEMPLATES:
+            source = render_template(template_name, **context)
+            compile(source, template_name, "exec")
+
+
+def test_async_project_python_templates_are_format_stable(tmp_path: Path) -> None:
+    context = {**RENDER_CONTEXT, "access": "async"}
+    for template_name in ASYNC_PROJECT_PYTHON_TEMPLATES:
+        file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+        file_path.write_text(
+            render_template(template_name, **context), encoding="utf-8"
+        )
+        result = subprocess.run(
+            [sys.executable, "-m", "ruff", "format", "--check", str(file_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"{template_name}: {result.stdout}{result.stderr}"
+        )
+
+
+def test_async_session_uses_a_single_async_engine() -> None:
+    session = render_template(
+        "layered/session.py.j2", **{**RENDER_CONTEXT, "access": "async"}
+    )
+
+    assert "engine = create_async_engine(settings.database.url, echo=False)" in session
+    assert "SessionLocal = async_sessionmaker(" in session
+    assert "async def get_db() -> AsyncGenerator[AsyncSession]:" in session
+    assert "async with SessionLocal() as session:" in session
+    assert "create_engine(" not in session
+    assert "check_same_thread" not in session
+
+    sync_session = render_template("layered/session.py.j2", **RENDER_CONTEXT)
+    assert "async" not in sync_session
+
+
+def test_async_alembic_env_uses_async_engine() -> None:
+    source = render_template(
+        "layered/alembic_env.py.j2", **{**RENDER_CONTEXT, "access": "async"}
+    )
+
+    assert "async_engine_from_config" in source
+    assert "connection.run_sync(do_run_migrations)" in source
+    assert "asyncio.run(run_async_migrations())" in source
+    assert "poolclass=pool.NullPool" in source
+
+
+def test_async_conftest_keeps_tests_sync_and_isolates_event_loops() -> None:
+    source = render_template(
+        "project/base/conftest.py.j2", **{**RENDER_CONTEXT, "access": "async"}
+    )
+
+    assert "poolclass=NullPool" in source
+    assert 'isolation_level="AUTOCOMMIT"' in source
+    assert "asyncio.run(reset_schema())" in source
+    assert "def client(test_engine):" in source
+    assert "async def override_get_db() -> AsyncGenerator[AsyncSession]:" in source
+    assert "async def client" not in source
+
+
+def test_async_env_example_uses_async_drivers() -> None:
+    postgres = render_template(
+        "layered/env.example.j2", **{**RENDER_CONTEXT, "access": "async"}
+    )
+    sqlite = render_template(
+        "layered/env.example.j2",
+        **{**RENDER_CONTEXT, "database": "sqlite", "access": "async"},
+    )
+
+    assert "DATABASE_URL=postgresql+asyncpg://" in postgres
+    assert "TEST_DATABASE_URL=postgresql+asyncpg://" in postgres
+    assert "psycopg" not in postgres
+    assert "DATABASE_URL=sqlite+aiosqlite:///./app.db" in sqlite
+    assert "TEST_DATABASE_URL=sqlite+aiosqlite:///./app_test.db" in sqlite
+
+    sync_postgres = render_template("layered/env.example.j2", **RENDER_CONTEXT)
+    assert "DATABASE_URL=postgresql+psycopg://" in sync_postgres
+    assert "asyncpg" not in sync_postgres
+
+
+def test_async_compose_and_ci_use_async_drivers(tmp_path: Path) -> None:
+    create_docker_compose(tmp_path, access=DatabaseAccess.ASYNC)
+    compose = (tmp_path / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "DATABASE_URL: postgresql+asyncpg://" in compose
+    assert "psycopg" not in compose
+
+    postgres_dir = tmp_path / "postgres"
+    sqlite_dir = tmp_path / "sqlite"
+    create_ci_workflow(
+        postgres_dir, DatabaseEngine.POSTGRES, access=DatabaseAccess.ASYNC
+    )
+    create_ci_workflow(sqlite_dir, DatabaseEngine.SQLITE, access=DatabaseAccess.ASYNC)
+    postgres_ci = (postgres_dir / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    sqlite_ci = (sqlite_dir / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        "DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/app"
+    ) in postgres_ci
+    assert (
+        "TEST_DATABASE_URL: "
+        "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/app_test"
+    ) in postgres_ci
+    assert "DATABASE_URL: sqlite+aiosqlite:///./app.db" in sqlite_ci
+    assert "TEST_DATABASE_URL: sqlite+aiosqlite:///./app_test.db" in sqlite_ci
+
+
+def test_readme_documents_sync_code_in_async_projects_only() -> None:
+    async_readme = render_template(
+        "project/base/README.md.j2", **{**RENDER_CONTEXT, "access": "async"}
+    )
+    sync_readme = render_template("project/base/README.md.j2", **RENDER_CONTEXT)
+
+    assert "run_in_threadpool" in async_readme
+    assert "AsyncSession.run_sync" in async_readme
+    assert "run_in_threadpool" not in sync_readme

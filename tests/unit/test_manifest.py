@@ -9,7 +9,12 @@ from pyarch.config.manifest import (
     load_manifest,
     save_manifest,
 )
-from pyarch.config.models import ComposeServices, DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    ComposeServices,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
 
 
 def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
@@ -216,3 +221,36 @@ def test_load_manifest_rejects_invalid_paths(tmp_path: Path) -> None:
 
     with pytest.raises(ManifestError, match="Application package"):
         load_manifest(project_dir)
+
+
+def test_manifest_defaults_to_async_database_access(tmp_path: Path) -> None:
+    manifest = create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+
+    assert manifest.database.access is DatabaseAccess.ASYNC
+    assert 'access = "async"' in (tmp_path / "pyarch.toml").read_text(encoding="utf-8")
+    assert load_manifest(tmp_path).database.access is DatabaseAccess.ASYNC
+
+
+def test_manifest_round_trips_sync_database_access(tmp_path: Path) -> None:
+    create_manifest(
+        tmp_path, "project", DatabaseEngine.POSTGRES, access=DatabaseAccess.SYNC
+    )
+
+    loaded = load_manifest(tmp_path)
+
+    assert loaded.database.engine is DatabaseEngine.POSTGRES
+    assert loaded.database.access is DatabaseAccess.SYNC
+
+
+def test_load_manifest_rejects_unknown_database_access(tmp_path: Path) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    manifest_path = tmp_path / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            'access = "async"', 'access = "threads"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestError):
+        load_manifest(tmp_path)

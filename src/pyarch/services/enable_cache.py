@@ -6,7 +6,7 @@ from pyarch.config.manifest import (
     load_manifest,
     save_manifest,
 )
-from pyarch.config.models import ProjectPaths
+from pyarch.config.models import DatabaseAccess, ProjectPaths
 from pyarch.generators.common.filesystem import rollback_file_changes
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
 from pyarch.generators.module.layered import (
@@ -41,13 +41,18 @@ def enable_cache(
         raise ValueError(f"Module {normalized_name!r} already uses Redis caching")
 
     paths = manifest.paths
+    access = manifest.database.access
     targets = _cache_targets(project_root, normalized_name, paths)
     current = {path: _read_normalized(path) for path in targets.values()}
 
     router = targets["router"]
     variants = {
         protected: _render_uncached(
-            project_root, normalized_name, protected=protected, paths=paths
+            project_root,
+            normalized_name,
+            access=access,
+            protected=protected,
+            paths=paths,
         )
         for protected in (False, True)
     }
@@ -87,6 +92,7 @@ def enable_cache(
     cached = render_layered_module_files(
         project_root,
         normalized_name,
+        access=access,
         protected=protected_flag,
         cached=True,
         paths=paths,
@@ -106,12 +112,14 @@ def _render_uncached(
     project_root: Path,
     module_name: str,
     *,
+    access: DatabaseAccess,
     protected: bool,
     paths: ProjectPaths,
 ) -> dict[Path, str]:
     rendered = render_layered_module_files(
         project_root,
         module_name,
+        access=access,
         protected=protected,
         cached=False,
         paths=paths,

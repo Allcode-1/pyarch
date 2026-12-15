@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pyarch.config.models import ProjectManifest, ProjectPaths
+from pyarch.config.models import DatabaseAccess, ProjectManifest, ProjectPaths
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.compose_edit import (
     insert_compose_service,
@@ -59,7 +59,8 @@ def redis_env_block(*, with_compose: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
-def redis_conftest_block(app_package: str) -> str:
+def redis_conftest_block(app_package: str, *, access: DatabaseAccess) -> str:
+    client_class = "FakeAsyncRedis" if access is DatabaseAccess.ASYNC else "FakeRedis"
     return f"""
 
 {REDIS_CONFTEST_MARKER}
@@ -71,7 +72,7 @@ def fake_cache():
     from {app_package}.infra.redis.cache import RedisCache, get_cache
 
     cache = RedisCache(
-        fakeredis.FakeRedis(decode_responses=True),
+        fakeredis.{client_class}(decode_responses=True),
         key_prefix=settings.redis.key_prefix,
         default_ttl_seconds=settings.redis.ttl_seconds,
     )
@@ -116,6 +117,7 @@ def create_redis_integration(
     project_dir: Path,
     *,
     project_name: str,
+    access: DatabaseAccess,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
     compose_api_service: str | None = None,
 ) -> tuple[Path, ...]:
@@ -150,13 +152,16 @@ def create_redis_integration(
             output_path,
             app_package=paths.application,
             project_name=project_name,
+            access=access.value,
         )
         for template_name, output_path in targets
     )
     created_files.append(
         register_redis_settings(core_config, app_package=paths.application)
     )
-    created_files.append(append_redis_conftest(conftest, app_package=paths.application))
+    created_files.append(
+        append_redis_conftest(conftest, app_package=paths.application, access=access)
+    )
 
     with_compose = compose_file.is_file()
     env_block = redis_env_block(with_compose=with_compose)
@@ -182,6 +187,7 @@ def generate_redis_integration(
     return create_redis_integration(
         project_dir,
         project_name=manifest.project.name,
+        access=manifest.database.access,
         paths=manifest.paths,
         compose_api_service=manifest.compose.api,
     )
@@ -207,8 +213,14 @@ def register_redis_settings(core_config: Path, *, app_package: str) -> Path:
     return core_config
 
 
-def append_redis_conftest(conftest: Path, *, app_package: str) -> Path:
-    append_text_once(conftest, REDIS_CONFTEST_MARKER, redis_conftest_block(app_package))
+def append_redis_conftest(
+    conftest: Path, *, app_package: str, access: DatabaseAccess
+) -> Path:
+    append_text_once(
+        conftest,
+        REDIS_CONFTEST_MARKER,
+        redis_conftest_block(app_package, access=access),
+    )
     return conftest
 
 

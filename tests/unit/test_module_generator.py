@@ -4,11 +4,12 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.generators.module.layered import (
     create_layered_module,
     normalize_module_name,
     pluralize_identifier,
+    render_layered_module_files,
     to_pascal_case,
 )
 from pyarch.services.create_module import create_module
@@ -110,7 +111,13 @@ def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    create_layered_module(tmp_path, "inventory_item", "sqlite", paths=paths)
+    create_layered_module(
+        tmp_path,
+        "inventory_item",
+        "sqlite",
+        access=DatabaseAccess.SYNC,
+        paths=paths,
+    )
 
     models_text = models_init.read_text(encoding="utf-8")
     assert models_text == (
@@ -147,6 +154,7 @@ def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
         tmp_path,
         "inventory_item",
         "sqlite",
+        access=DatabaseAccess.SYNC,
         paths=paths,
     )
 
@@ -200,6 +208,7 @@ def test_create_layered_module_cached_wires_cache_into_all_layers(
         tmp_path,
         "inventory_item",
         "sqlite",
+        access=DatabaseAccess.SYNC,
         cached=True,
         paths=paths,
     )
@@ -227,11 +236,15 @@ def test_create_layered_module_cached_wires_cache_into_all_layers(
 
 
 def _make_manifest_project(
-    project_dir: Path, integrations: tuple[str, ...] = ()
+    project_dir: Path,
+    integrations: tuple[str, ...] = (),
+    access: DatabaseAccess = DatabaseAccess.SYNC,
 ) -> None:
     paths = ProjectPaths()
     _make_layered_skeleton(project_dir, paths)
-    manifest = create_manifest(project_dir, "demo", DatabaseEngine.SQLITE, paths)
+    manifest = create_manifest(
+        project_dir, "demo", DatabaseEngine.SQLITE, paths, access=access
+    )
     manifest.state.integrations.extend(integrations)
     save_manifest(project_dir, manifest)
 
@@ -281,3 +294,149 @@ def test_create_module_rejects_table_collisions(
         create_module(name, start=tmp_path)
 
     assert load_manifest(tmp_path).state.modules == modules
+
+
+MODULE_VARIANTS = (
+    pytest.param(False, False, id="plain"),
+    pytest.param(True, False, id="protected"),
+    pytest.param(False, True, id="cached"),
+    pytest.param(True, True, id="protected-cached"),
+)
+
+
+def _render_task_module(
+    project_dir: Path, access: DatabaseAccess, *, protected: bool, cached: bool
+) -> dict[str, str]:
+    rendered = render_layered_module_files(
+        project_dir,
+        "task",
+        access=access,
+        protected=protected,
+        cached=cached,
+    )
+    files: dict[str, str] = {}
+    for path, content in rendered.items():
+        parts = path.relative_to(project_dir).parts
+        files[parts[1] if parts[0] == "app" else parts[0]] = content
+    return files
+
+
+@pytest.mark.parametrize(("protected", "cached"), MODULE_VARIANTS)
+def test_render_async_module_uses_async_session(
+    tmp_path: Path, protected: bool, cached: bool
+) -> None:
+    files = _render_task_module(
+        tmp_path, DatabaseAccess.ASYNC, protected=protected, cached=cached
+    )
+
+    for content in files.values():
+        ast.parse(content)
+
+    repository = files["repositories"]
+    assert "from sqlalchemy.ext.asyncio import AsyncSession" in repository
+    assert "def __init__(self, db: AsyncSession):" in repository
+    assert "async def get_by_id(" in repository
+    assert "return await self.db.scalar(statement)" in repository
+    assert "result = await self.db.scalars(resources)" in repository
+    assert "await self.db.delete(task)" in repository
+    assert "self.db.add(task)" in repository
+    assert "await self.db.add" not in repository
+
+    service = files["services"]
+    assert "from sqlalchemy.ext.asyncio import AsyncSession" in service
+    assert "async def create(self, payload: TaskCreate) -> Task:" in service
+    assert "await self.db.commit()" in service
+    assert "await self.db.refresh(task)" in service
+    assert "await self.repository.get_by_id(task_id)" in service
+    assert "await self.repository.delete(task)" in service
+
+    router = files["api"]
+    assert "from sqlalchemy.ext.asyncio import AsyncSession" in router
+    assert "DbSession = Annotated[AsyncSession, Depends(get_db)]" in router
+    assert "async def add_task_router(" in router
+    assert "async def list_tasks_router(" in router
+    assert "async def get_task_router(" in router
+    assert "async def update_task_router(" in router
+    assert "async def delete_task_router(" in router
+    assert "\ndef " not in router
+    assert "return await TaskService(" in router
+
+    for content in (repository, service, router):
+        assert "sqlalchemy.orm import Session" not in content
+        assert "db: Session" not in content
+        assert "[Session," not in content
+
+
+@pytest.mark.parametrize(("protected", "cached"), MODULE_VARIANTS)
+def test_render_sync_module_has_no_async_code(
+    tmp_path: Path, protected: bool, cached: bool
+) -> None:
+    files = _render_task_module(
+        tmp_path, DatabaseAccess.SYNC, protected=protected, cached=cached
+    )
+
+    for name, content in files.items():
+        ast.parse(content)
+        assert "async" not in content, name
+        assert "await" not in content, name
+        assert "AsyncSession" not in content, name
+    assert "from sqlalchemy.orm import Session" in files["repositories"]
+
+
+def test_render_async_cached_module_awaits_cache(tmp_path: Path) -> None:
+    files = _render_task_module(
+        tmp_path, DatabaseAccess.ASYNC, protected=False, cached=True
+    )
+
+    service = files["services"]
+    assert "def __init__(self, db: AsyncSession, cache: Cache):" in service
+    assert "cached = await self.cache.get(key)" in service
+    assert "await self.cache.set(key, result.model_dump_json())" in service
+    assert "await self.cache.delete(key)" in service
+    assert "await self.cache.delete(cache_key(CACHE_NAMESPACE, task_id))" in service
+    assert "TaskService(db, cache)" in files["api"]
+
+    test_text = files["tests"]
+    assert "import asyncio\n" in test_text
+    assert "asyncio.run(fake_cache.get(key))" in test_text
+    assert "def test_task_get_is_cached(client, fake_cache):" in test_text
+    assert "async def" not in test_text
+
+
+def test_render_async_protected_module_keeps_auth_dependency(tmp_path: Path) -> None:
+    files = _render_task_module(
+        tmp_path, DatabaseAccess.ASYNC, protected=True, cached=True
+    )
+
+    router = files["api"]
+    assert "CurrentUser = Annotated[User, Depends(get_current_active_user)]" in router
+    assert "import asyncio\n" in files["tests"]
+
+
+def test_render_module_requires_access(tmp_path: Path) -> None:
+    with pytest.raises(TypeError):
+        render_layered_module_files(tmp_path, "task")  # type: ignore[call-arg]
+
+
+def test_create_module_uses_manifest_access(tmp_path: Path) -> None:
+    _make_manifest_project(tmp_path, access=DatabaseAccess.ASYNC)
+
+    create_module("tasks", start=tmp_path)
+
+    service_text = (tmp_path / "app" / "services" / "tasks.py").read_text(
+        encoding="utf-8"
+    )
+    assert "async def create(" in service_text
+    assert "AsyncSession" in service_text
+
+
+def test_create_module_sync_manifest_generates_sync_code(tmp_path: Path) -> None:
+    _make_manifest_project(tmp_path, access=DatabaseAccess.SYNC)
+
+    create_module("tasks", start=tmp_path)
+
+    service_text = (tmp_path / "app" / "services" / "tasks.py").read_text(
+        encoding="utf-8"
+    )
+    assert "async" not in service_text
+    assert "from sqlalchemy.orm import Session" in service_text

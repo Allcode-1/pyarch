@@ -1,7 +1,14 @@
 from typing import Annotated
 
+{% set is_async = access == "async" %}
+{% set def_ = "async def" if is_async else "def" %}
+{% set await_ = "await " if is_async else "" %}
 from fastapi import APIRouter, Depends, status
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
 from sqlalchemy.orm import Session
+{% endif %}
 
 from {{ app_package }}.db.session import get_db
 from {{ app_package }}.dependencies.pagination import Pagination, get_pagination
@@ -16,7 +23,7 @@ from {{ app_package }}.schemas.{{ module_name }} import (
 from {{ app_package }}.services.{{ module_name }} import {{ model_name }}Service
 
 router = APIRouter()
-DbSession = Annotated[Session, Depends(get_db)]
+DbSession = Annotated[{{ "AsyncSession" if is_async else "Session" }}, Depends(get_db)]
 PaginationDep = Annotated[Pagination, Depends(get_pagination)]
 {% if cached %}
 CacheDep = Annotated[Cache, Depends(get_cache)]
@@ -28,42 +35,42 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
     response_model={{ model_name }}Read,
     status_code=status.HTTP_201_CREATED,
 )
-def add_{{ module_name }}_router(
+{{ def_ }} add_{{ module_name }}_router(
     payload: {{ model_name }}Create,
     db: DbSession,
 {% if cached %}
     cache: CacheDep,
 {% endif %}
 ):
-    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).create(payload)
+    return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).create(payload)
 
 
 @router.get("/", response_model=list[{{ model_name }}Read])
-def list_{{ resource_name }}_router(
+{{ def_ }} list_{{ resource_name }}_router(
     db: DbSession,
     pagination: PaginationDep,
 {% if cached %}
     cache: CacheDep,
 {% endif %}
 ):
-    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).list(pagination.limit, pagination.offset)
+    return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).list(pagination.limit, pagination.offset)
 
 
 @router.get("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
 {% if cached %}
-def get_{{ module_name }}_router(
+{{ def_ }} get_{{ module_name }}_router(
     {{ module_name }}_id: int,
     db: DbSession,
     cache: CacheDep,
 ):
 {% else %}
-def get_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
+{{ def_ }} get_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
 {% endif %}
-    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).get({{ module_name }}_id)
+    return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).get({{ module_name }}_id)
 
 
 @router.patch("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
-def update_{{ module_name }}_router(
+{{ def_ }} update_{{ module_name }}_router(
     {{ module_name }}_id: int,
     payload: {{ model_name }}Update,
     db: DbSession,
@@ -71,7 +78,7 @@ def update_{{ module_name }}_router(
     cache: CacheDep,
 {% endif %}
 ):
-    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).update(payload, {{ module_name }}_id)
+    return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).update(payload, {{ module_name }}_id)
 
 
 @router.delete(
@@ -79,12 +86,12 @@ def update_{{ module_name }}_router(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 {% if cached %}
-def delete_{{ module_name }}_router(
+{{ def_ }} delete_{{ module_name }}_router(
     {{ module_name }}_id: int,
     db: DbSession,
     cache: CacheDep,
 ):
 {% else %}
-def delete_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
+{{ def_ }} delete_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
 {% endif %}
-    return {{ model_name }}Service(db{% if cached %}, cache{% endif %}).delete({{ module_name }}_id)
+    return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).delete({{ module_name }}_id)

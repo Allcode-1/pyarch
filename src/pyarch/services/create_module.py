@@ -77,6 +77,7 @@ def create_module(
             project_root,
             normalized_name,
             manifest.database.engine,
+            access=manifest.database.access,
             protected=protected,
             cached=cached,
             paths=manifest.paths,

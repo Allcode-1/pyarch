@@ -1,3 +1,33 @@
+{% if access == "async" %}
+from collections.abc import AsyncGenerator
+
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
+
+from {{ app_package }}.core.config import settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+engine = create_async_engine(settings.database.url, echo=False)
+
+SessionLocal = async_sessionmaker(
+    engine,
+    autoflush=False,
+    expire_on_commit=False,
+)
+
+
+async def get_db() -> AsyncGenerator[AsyncSession]:
+    async with SessionLocal() as session:
+        yield session
+{% else %}
 from collections.abc import Generator
 
 from sqlalchemy import create_engine
@@ -31,3 +61,4 @@ def get_db() -> Generator[Session]:
         yield db
     finally:
         db.close()
+{% endif %}

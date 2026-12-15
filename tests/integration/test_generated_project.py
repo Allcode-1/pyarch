@@ -5,12 +5,17 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import load_manifest
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.services.add_integration import add_integration
 from pyarch.services.create_module import create_module
 from pyarch.services.create_project import create_project
 
 
+@pytest.mark.parametrize(
+    "access",
+    [DatabaseAccess.SYNC, DatabaseAccess.ASYNC],
+    ids=["sync", "async"],
+)
 @pytest.mark.parametrize(
     "paths",
     [
@@ -23,9 +28,12 @@ def test_generated_project_supports_module_and_auth_workflow(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     paths: ProjectPaths,
+    access: DatabaseAccess,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    project_dir = create_project("demo", DatabaseEngine.SQLITE, paths=paths)
+    project_dir = create_project(
+        "demo", DatabaseEngine.SQLITE, access=access, paths=paths
+    )
 
     module_files = create_module("tasks", start=project_dir).created_files
     _, auth_files = add_integration("auth", start=project_dir)
@@ -49,6 +57,7 @@ def test_generated_project_supports_module_and_auth_workflow(
     app_dir = project_dir / paths.application
 
     assert manifest.paths == paths
+    assert manifest.database.access is access
     assert all(file_path.is_file() for file_path in module_files)
     assert all(file_path.is_file() for file_path in auth_files)
     assert all(file_path.is_file() for file_path in protected_module_files)
@@ -75,10 +84,11 @@ def test_generated_project_supports_module_and_auth_workflow(
     if paths.application != "app":
         assert not (project_dir / "app").exists()
 
+    driver = "+aiosqlite" if access is DatabaseAccess.ASYNC else ""
     environment = {
         **os.environ,
-        "DATABASE_URL": "sqlite:///./app.db",
-        "TEST_DATABASE_URL": "sqlite:///./app_test.db",
+        "DATABASE_URL": f"sqlite{driver}:///./app.db",
+        "TEST_DATABASE_URL": f"sqlite{driver}:///./app_test.db",
     }
     environment.pop("VIRTUAL_ENV", None)
     commands = (

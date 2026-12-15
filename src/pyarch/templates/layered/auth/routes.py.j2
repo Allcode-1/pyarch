@@ -1,7 +1,14 @@
+{% set is_async = access == "async" %}
+{% set def_kw = "async def" if is_async else "def" %}
+{% set aw = "await " if is_async else "" %}
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, status
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
 from sqlalchemy.orm import Session
+{% endif %}
 
 from {{ app_package }}.auth import service as auth_service
 from {{ app_package }}.auth.dependencies import get_current_active_user, require_admin
@@ -10,40 +17,40 @@ from {{ app_package }}.db.session import get_db
 from {{ app_package }}.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-DbSession = Annotated[Session, Depends(get_db)]
+DbSession = Annotated[{{ "AsyncSession" if is_async else "Session" }}, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_active_user)]
 AdminUser = Annotated[User, Depends(require_admin)]
 
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register_user(payload: UserCreate, db: DbSession) -> User:
-    return auth_service.register_user(payload, db)
+{{ def_kw }} register_user(payload: UserCreate, db: DbSession) -> User:
+    return {{ aw }}auth_service.register_user(payload, db)
 
 
 @router.post("/login", response_model=TokenPair)
-def login_user(
+{{ def_kw }} login_user(
     username: Annotated[str, Form()],
     password: Annotated[str, Form()],
     db: DbSession,
 ) -> TokenPair:
-    return auth_service.login_user(username, password, db)
+    return {{ aw }}auth_service.login_user(username, password, db)
 
 
 @router.post("/logout")
-def logout_user(payload: RefreshToken, db: DbSession) -> dict[str, str]:
-    return auth_service.logout_user(payload.refresh_token, db)
+{{ def_kw }} logout_user(payload: RefreshToken, db: DbSession) -> dict[str, str]:
+    return {{ aw }}auth_service.logout_user(payload.refresh_token, db)
 
 
 @router.post("/refresh", response_model=TokenPair)
-def refresh_tokens(payload: RefreshToken, db: DbSession) -> TokenPair:
-    return auth_service.refresh_tokens(payload.refresh_token, db)
+{{ def_kw }} refresh_tokens(payload: RefreshToken, db: DbSession) -> TokenPair:
+    return {{ aw }}auth_service.refresh_tokens(payload.refresh_token, db)
 
 
 @router.get("/users/me", response_model=UserRead)
-def get_me(user: CurrentUser) -> User:
+{{ def_kw }} get_me(user: CurrentUser) -> User:
     return user
 
 
 @router.get("/users", response_model=list[UserRead])
-def get_all_users(_user: AdminUser, db: DbSession) -> list[User]:
-    return auth_service.list_users(db)
+{{ def_kw }} get_all_users(_user: AdminUser, db: DbSession) -> list[User]:
+    return {{ aw }}auth_service.list_users(db)

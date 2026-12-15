@@ -3,7 +3,12 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from pyarch.config.models import DatabaseEngine, ProjectManifest, ProjectPaths
+from pyarch.config.models import (
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectManifest,
+    ProjectPaths,
+)
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
@@ -58,6 +63,7 @@ def create_auth_integration(
     project_dir: Path,
     database: DatabaseEngine | str,
     *,
+    access: DatabaseAccess,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> tuple[Path, ...]:
     database = DatabaseEngine(database)
@@ -118,6 +124,7 @@ def create_auth_integration(
             output_path,
             app_package=paths.application,
             tests_dir=paths.tests,
+            access=access.value,
         )
         for template_name, output_path in auth_targets
     )
@@ -264,6 +271,7 @@ def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, 
     return create_auth_integration(
         project_dir,
         manifest.database.engine,
+        access=manifest.database.access,
         paths=manifest.paths,
     )
 

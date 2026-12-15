@@ -1,9 +1,14 @@
+{% set is_async = access == "async" %}
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
+{% if is_async %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
 from sqlalchemy.orm import Session
+{% endif %}
 
 from {{ app_package }}.auth import utils as auth_utils
 from {{ app_package }}.db.session import get_db
@@ -32,9 +37,9 @@ def get_current_token_payload(token: str = Depends(oauth2_scheme)) -> dict[str, 
     return payload
 
 
-def get_current_user(
+{{ "async def" if is_async else "def" }} get_current_user(
     payload: dict[str, Any] = Depends(get_current_token_payload),
-    db: Session = Depends(get_db),
+    db: {{ "AsyncSession" if is_async else "Session" }} = Depends(get_db),
 ) -> User:
     user_id = payload.get("sub")
 
@@ -42,7 +47,7 @@ def get_current_user(
         raise invalid_token_error()
 
     try:
-        user = db.get(User, int(user_id))
+        user = {{ "await " if is_async else "" }}db.get(User, int(user_id))
     except (TypeError, ValueError) as error:
         raise invalid_token_error() from error
 
@@ -52,7 +57,7 @@ def get_current_user(
     return user
 
 
-def get_current_active_user(
+{{ "async def" if is_async else "def" }} get_current_active_user(
     user: User = Depends(get_current_user),
 ) -> User:
     if not user.is_active:
@@ -64,7 +69,7 @@ def get_current_active_user(
     return user
 
 
-def require_admin(user: User = Depends(get_current_active_user)) -> User:
+{{ "async def" if is_async else "def" }} require_admin(user: User = Depends(get_current_active_user)) -> User:
     if user.role != UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

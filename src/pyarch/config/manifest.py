@@ -35,12 +35,14 @@ def create_manifest(
     project_name: str,
     database: DatabaseEngine,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
+    *,
+    access: DatabaseAccess = DatabaseAccess.ASYNC,
 ) -> ProjectManifest:
     manifest = ProjectManifest(
         schema_version=SCHEMA_VERSION,
         pyarch_version=__version__,
         project=ProjectSettings(name=project_name),
-        database=DatabaseSettings(engine=database),
+        database=DatabaseSettings(engine=database, access=access),
         paths=paths,
     )
     save_manifest(project_dir, manifest)
