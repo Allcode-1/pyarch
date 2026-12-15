@@ -27,8 +27,9 @@ REDIS_SETTINGS_FIELD_LINE = "redis: RedisSettings = RedisSettings()"
 REDIS_ENV_MARKER = "# PyArch redis integration"
 REDIS_COMPOSE_SERVICE = "redis"
 REDIS_COMPOSE_URL = "redis://redis:6379/0"
+REDIS_IMAGE = "redis:7-alpine"
 REDIS_COMPOSE_BODY = (
-    "image: redis:7-alpine",
+    f"image: {REDIS_IMAGE}",
     "ports:",
     '  - "${REDIS_PORT:-6379}:6379"',
     "healthcheck:",

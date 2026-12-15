@@ -29,6 +29,7 @@ RENDER_CONTEXT = {
     "table_name": "tasks",
     "id_type": "int",
     "cached": False,
+    "redis_image": "redis:7-alpine",
 }
 
 PROJECT_BASE_TEMPLATES = (
@@ -474,3 +475,19 @@ def test_readme_documents_sync_code_in_async_projects_only() -> None:
     assert "run_in_threadpool" in async_readme
     assert "AsyncSession.run_sync" in async_readme
     assert "run_in_threadpool" not in sync_readme
+
+
+def test_readme_initializes_database_and_explains_redis_for_sqlite() -> None:
+    sqlite_readme = render_template(
+        "project/base/README.md.j2", **{**RENDER_CONTEXT, "database": "sqlite"}
+    )
+    postgres_readme = render_template("project/base/README.md.j2", **RENDER_CONTEXT)
+
+    for readme in (sqlite_readme, postgres_readme):
+        assert "pyarch db init" in readme
+        assert 'pyarch db upgrade --message "describe schema change"' in readme
+    assert "docker run -d --name demo-redis -p 6379:6379 redis:7-alpine" in (
+        sqlite_readme
+    )
+    assert "REDIS__URL" in sqlite_readme
+    assert "## Redis" not in postgres_readme

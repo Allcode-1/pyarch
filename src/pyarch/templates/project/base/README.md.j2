@@ -6,36 +6,47 @@ This project was generated with PyArch.
 
 1. Review `.env` (created from `.env.example` with working local defaults).
 2. Change host ports or credentials there if they clash with other services.
-{% if database == "postgres" -%}
 3. Initialize the database schema:
 
 ```bash
 pyarch db init
 ```
 
+{% if database == "postgres" %}
 4. Run Docker Compose:
-{% else -%}
-3. Start the application locally:
-{% endif %}
 
 ```bash
-{% if database == "postgres" -%}
 docker compose up -d
-{% else -%}
-uv run uvicorn {{ app_package }}.main:app --reload
-{% endif %}
 ```
 
-{% if database == "postgres" -%}
 After changing models, create, apply, and restart with a reviewed migration:
+{% else %}
+4. Start the application locally:
+
+```bash
+uv run uvicorn {{ app_package }}.main:app --reload
+```
+
+After changing models, create and apply a reviewed migration:
+{% endif %}
 
 ```bash
 pyarch db upgrade --message "describe schema change"
 ```
-{% else -%}
-SQLite projects use a local database only. Docker Compose and `pyarch db`
-lifecycle commands are available for PostgreSQL projects. Run SQLite migrations
-directly with Alembic when needed.
+{% if database == "sqlite" %}
+
+## Redis
+
+SQLite projects have no Docker Compose file, so the Redis server for
+`pyarch add integration redis` runs separately:
+
+```bash
+docker run -d --name {{ project_name }}-redis -p 6379:6379 {{ redis_image }}
+```
+
+The application reads its address from `REDIS__URL` in `.env`
+(`redis://localhost:6379/0` by default). While Redis is unreachable, cached
+reads fall back to the database.
 {% endif %}
 {% if access == "async" %}
 

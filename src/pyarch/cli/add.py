@@ -17,17 +17,12 @@ from pyarch.cli.common import (
 from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine, ProjectManifest
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
-from pyarch.generators.integration.redis import (
-    REDIS_COMPOSE_BODY,
-    REDIS_INTEGRATION_NAME,
-)
+from pyarch.generators.integration.redis import REDIS_IMAGE, REDIS_INTEGRATION_NAME
 from pyarch.generators.integration.registry import INTEGRATIONS
 from pyarch.services.add_integration import add_integration
 from pyarch.services.enable_cache import enable_cache
 
 app = typer.Typer(no_args_is_help=True)
-
-REDIS_IMAGE = REDIS_COMPOSE_BODY[0].removeprefix("image: ")
 
 
 @app.command("integration")

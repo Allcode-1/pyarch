@@ -16,6 +16,7 @@ from pyarch.generators.common.gitignore import (
     ensure_gitignore_entries,
 )
 from pyarch.generators.common.renderer import create_file_from_template
+from pyarch.generators.integration.redis import REDIS_IMAGE
 
 # Must match the python image in the Dockerfile and the CI interpreter.
 PROJECT_PYTHON_VERSION = "3.13"
@@ -150,4 +151,5 @@ def create_readme_file(
         database=database,
         access=access.value,
         app_package=paths.application,
+        redis_image=REDIS_IMAGE,
     )

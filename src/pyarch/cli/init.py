@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from pyarch.cli import prompts
-from pyarch.cli.add import REDIS_IMAGE, auth_seed_step
+from pyarch.cli.add import auth_seed_step
 from pyarch.cli.common import (
     abort,
     console,
@@ -15,7 +15,7 @@ from pyarch.cli.common import (
 )
 from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
-from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
+from pyarch.generators.integration.redis import REDIS_IMAGE, REDIS_INTEGRATION_NAME
 from pyarch.generators.integration.registry import INTEGRATIONS
 from pyarch.services.add_integration import add_integration
 from pyarch.services.create_project import PROJECT_NAME_PATTERN, create_project
