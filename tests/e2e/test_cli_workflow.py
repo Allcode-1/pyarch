@@ -352,11 +352,16 @@ def test_naming_is_visible_in_tables_and_urls(project: Project) -> None:
 def test_info_lists_modules_and_integrations(project: Project) -> None:
     result = run_pyarch("info", cwd=project.directory, env={"COLUMNS": "300"})
     output = result.stdout
-    assert "shop" in output
-    assert "sqlite" in output
-    assert re.search(rf"DB access\W+{project.access}\b", output), output
-    assert "book, order, author, person, news, category, book_store" in output
-    assert "auth, redis" in output
+    assert re.search(
+        rf"^shop · layered · sqlite · {project.access}$", output, re.MULTILINE
+    ), output
+    for module in ("person", "news", "category", "book_store"):
+        assert re.search(rf"^\s+{module}\s*$", output, re.MULTILINE), output
+    assert re.search(r"^Modules\s+book\s*$", output, re.MULTILINE), output
+    assert re.search(r"^\s+order\s+protected\s*$", output, re.MULTILINE), output
+    assert re.search(r"^\s+author\s+cached\s*$", output, re.MULTILINE), output
+    assert re.search(r"^Integrations\s+auth\s+JWT", output, re.MULTILINE), output
+    assert re.search(r"^\s+redis\s+Redis cache", output, re.MULTILINE), output
 
 
 def test_migrations_and_quality_gates_pass(project: Project) -> None:
@@ -654,15 +659,18 @@ def test_init_applies_integrations_and_generated_project_passes_gates(
     assert (root / "app/infra/redis/cache.py").is_file()
 
     info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
-    assert "auth, redis" in info
-    assert re.search(rf"DB access\W+{integrated.access}\b", info), info
+    assert re.search(r"^Integrations\s+auth\b", info, re.MULTILINE), info
+    assert re.search(r"^\s+redis\b", info, re.MULTILINE), info
+    assert re.search(rf"· {integrated.access}$", info, re.MULTILINE), info
 
     # Modules generated on top of the init-time integrations.
     run_pyarch("generate", "module", "order", "--protected", "--cache", cwd=root)
     run_pyarch("generate", "module", "note", "--public", "--no-cache", cwd=root)
     info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
-    assert re.search(r"Protected\W+order\b", info), info
-    assert re.search(r"Cached\W+order\b", info), info
+    assert re.search(
+        r"^Modules\s+order\s+protected · cached\s*$", info, re.MULTILINE
+    ), info
+    assert re.search(r"^\s+note\s*$", info, re.MULTILINE), info
 
     for command in (
         ("uv", "run", "pytest"),

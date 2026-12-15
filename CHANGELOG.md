@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `pyarch info` prints a compact summary instead of a table: name,
+  architecture, database and access on one line, the folders, then each module
+  with its `protected` / `cached` flags and each integration with its summary.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
