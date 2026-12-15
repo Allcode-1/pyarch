@@ -7,7 +7,7 @@ module, so tests replace these functions in a single place. A cancelled prompt
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from typing import Never
+from typing import Never, TextIO
 
 import questionary
 import typer
@@ -38,7 +38,28 @@ POINTER = "›"
 def is_interactive() -> bool:
     """Prompts only make sense when a person is on both ends of the terminal."""
 
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
+
+
+def _is_terminal(stream: TextIO) -> bool:
+    return stream.isatty() and _is_console(stream)
+
+
+def _is_console(stream: TextIO) -> bool:
+    """On Windows `isatty()` is also true for `NUL`; only a console has a mode."""
+
+    if sys.platform != "win32":
+        return True
+
+    import ctypes
+    import msvcrt
+
+    try:
+        handle = msvcrt.get_osfhandle(stream.fileno())
+    except (OSError, ValueError):
+        return False
+    mode = ctypes.c_ulong()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
 
 
 def text(message: str, *, default: str = "", validate: Validator | None = None) -> str:

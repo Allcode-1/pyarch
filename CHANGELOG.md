@@ -53,6 +53,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The CLI no longer imports `click` directly, which broke the installed CLI with
   newer Typer releases that vendor click. CI and the release checklist
   smoke-test the wheel with the newest dependencies.
+- On Windows, commands with input or output redirected to `NUL` use the
+  defaults instead of crashing in the prompt: `NUL` passes `isatty()`, so the
+  CLI now also checks for a real console.
 
 ## [0.4.2] - 2026-12-09
 

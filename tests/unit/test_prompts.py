@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 import pytest
@@ -38,8 +39,15 @@ def test_is_interactive_needs_both_ends_on_a_tty(
 
     monkeypatch.setattr("sys.stdin", Stream(stdin_tty))
     monkeypatch.setattr("sys.stdout", Stream(stdout_tty))
+    monkeypatch.setattr(prompts, "_is_console", lambda stream: True)
 
     assert prompts.is_interactive() is expected
+
+
+def test_null_device_is_not_a_terminal() -> None:
+    # Windows reports `NUL` as a tty; prompting there would crash prompt_toolkit.
+    with open(os.devnull, "w", encoding="utf-8") as null:
+        assert prompts._is_terminal(null) is False
 
 
 def test_text_strips_answer_and_adapts_validator(
