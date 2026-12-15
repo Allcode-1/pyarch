@@ -1,6 +1,8 @@
 """End-to-end test of a generated PostgreSQL project running inside Docker.
 
-One module-scoped `pyarch init` project is driven step by step through the
+Every scenario runs twice, for `--access sync` (psycopg) and `--access async`
+(asyncpg). One module-scoped `pyarch init` project per access mode is driven
+step by step through the
 real CLI: `db init` -> `docker compose up` -> CRUD over HTTP -> `generate
 module book` -> `db upgrade` -> auth integration -> protected module -> redis
 integration -> cached module with invalidation and degradation while redis
@@ -34,6 +36,9 @@ from e2e_support import (
 
 pytestmark = pytest.mark.docker
 
+#: SQLAlchemy driver for the host-side DATABASE_URL, per database access mode.
+POSTGRES_DRIVERS = {"sync": "psycopg", "async": "asyncpg"}
+
 # Generous: the first run pulls images and builds the API image from scratch.
 BUILD_TIMEOUT = 3600.0
 CLI_TIMEOUT = 1800.0
@@ -49,6 +54,8 @@ class Project:
 
     root: Path
     name: str
+    access: str
+    postgres_port: int
     env: dict[str, str]
     api: str
 
@@ -56,21 +63,34 @@ class Project:
         return f"{self.api}{path}"
 
 
-@pytest.fixture(scope="module")
-def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
+@pytest.fixture(scope="module", params=["sync", "async"])
+def project(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Project]:
     """Generate a Postgres project, bring the stack up and tear it down after."""
 
+    access = str(request.param)
+    driver = POSTGRES_DRIVERS[access]
     tag = uuid.uuid4().hex[:8]
     name = f"shop{tag}"
     env = {"COMPOSE_PROJECT_NAME": f"pyarch-e2e-{tag}"}
-    workspace = tmp_path_factory.mktemp("docker-postgres")
+    workspace = tmp_path_factory.mktemp(f"docker-postgres-{access}")
     postgres_port = free_port()
     api_port = free_port()
 
     stack: Project | None = None
     try:
         run_pyarch(
-            "init", name, "-d", "postgres", cwd=workspace, env=env, timeout=CLI_TIMEOUT
+            "init",
+            name,
+            "-d",
+            "postgres",
+            "--access",
+            access,
+            "-y",
+            cwd=workspace,
+            env=env,
+            timeout=CLI_TIMEOUT,
         )
         root = workspace / name
         set_env_values(
@@ -79,10 +99,11 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
                 "POSTGRES_PORT": str(postgres_port),
                 "API_PORT": str(api_port),
                 "DATABASE_URL": (
-                    f"postgresql+psycopg://postgres:postgres@127.0.0.1:{postgres_port}/app"
+                    f"postgresql+{driver}://postgres:postgres@127.0.0.1:"
+                    f"{postgres_port}/app"
                 ),
                 "TEST_DATABASE_URL": (
-                    f"postgresql+psycopg://postgres:postgres@127.0.0.1:"
+                    f"postgresql+{driver}://postgres:postgres@127.0.0.1:"
                     f"{postgres_port}/app_test"
                 ),
             },
@@ -99,7 +120,12 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
             timeout=BUILD_TIMEOUT,
         )
         stack = Project(
-            root=root, name=name, env=env, api=f"http://127.0.0.1:{api_port}"
+            root=root,
+            name=name,
+            access=access,
+            postgres_port=postgres_port,
+            env=env,
+            api=f"http://127.0.0.1:{api_port}",
         )
         wait_for_http(stack.url("/health"), timeout=BUILD_TIMEOUT)
         yield stack
@@ -412,6 +438,32 @@ def test_redis_cached_author_module(project: Project) -> None:
     # Bug 4 made every such request hang ~7.7s; with no retries plus the
     # failure cooldown the database answers quickly instead.
     assert elapsed < 5.0, f"5 GETs without redis took {elapsed:.1f}s"
+
+
+def test_generated_quality_gates_run_against_postgres(project: Project) -> None:
+    """The generated project's own pytest + mypy pass against the stack's
+    Postgres (the suite creates and drops its `app_test` database itself)."""
+
+    driver = POSTGRES_DRIVERS[project.access]
+    port = project.postgres_port
+    values = {
+        **project.env,
+        "DATABASE_URL": f"postgresql+{driver}://postgres:postgres@127.0.0.1:{port}/app",
+        "TEST_DATABASE_URL": (
+            f"postgresql+{driver}://postgres:postgres@127.0.0.1:{port}/app_test"
+        ),
+    }
+    run_in_project(project.root, "uv", "run", "pytest", env=values, timeout=CLI_TIMEOUT)
+    run_in_project(
+        project.root,
+        "uv",
+        "run",
+        "mypy",
+        "app",
+        "tests",
+        env=values,
+        timeout=CLI_TIMEOUT,
+    )
 
 
 def revision_files(root: Path) -> set[str]:

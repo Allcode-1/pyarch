@@ -64,12 +64,25 @@ def _assert_tree_unchanged(project: Path, before: dict[str, str]) -> None:
     assert not changed, f"project tree changed: {changed}"
 
 
-@pytest.fixture(scope="module")
-def shop(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One shared SQLite project with a ``book`` module and the auth integration."""
+@pytest.fixture(scope="module", params=["sync", "async"])
+def shop(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """One shared SQLite project per access mode with ``book`` and auth."""
 
-    workspace = tmp_path_factory.mktemp("shop-workspace")
-    run_pyarch("init", "shop", "-d", "sqlite", cwd=workspace, env=WIDE_OUTPUT)
+    access = str(request.param)
+    workspace = tmp_path_factory.mktemp(f"shop-workspace-{access}")
+    run_pyarch(
+        "init",
+        "shop",
+        "-d",
+        "sqlite",
+        "--access",
+        access,
+        "-y",
+        cwd=workspace,
+        env=WIDE_OUTPUT,
+    )
     project = workspace / "shop"
     run_pyarch("generate", "module", "book", cwd=project, env=WIDE_OUTPUT)
     run_pyarch("add", "integration", "auth", cwd=project, env=WIDE_OUTPUT)
@@ -267,6 +280,7 @@ def test_init_failure_during_dependency_install_leaves_no_project(
         "demo",
         "-d",
         "sqlite",
+        "-y",
         cwd=workspace,
         env={**WIDE_OUTPUT, "UV_OFFLINE": "1", "UV_CACHE_DIR": str(empty_cache)},
         check=False,
@@ -279,7 +293,14 @@ def test_init_failure_during_dependency_install_leaves_no_project(
 
 def test_init_rejects_invalid_name(workspace: Path) -> None:
     result = run_pyarch(
-        "init", "bad name", "-d", "sqlite", cwd=workspace, env=WIDE_OUTPUT, check=False
+        "init",
+        "bad name",
+        "-d",
+        "sqlite",
+        "-y",
+        cwd=workspace,
+        env=WIDE_OUTPUT,
+        check=False,
     )
     assert_clean_failure(result, "Invalid project name")
     assert list(workspace.iterdir()) == []
@@ -288,7 +309,7 @@ def test_init_rejects_invalid_name(workspace: Path) -> None:
 def test_init_inside_existing_project_is_rejected(shop: Path) -> None:
     before = snapshot_tree(shop)
     result = run_pyarch(
-        "init", "inner", "-d", "sqlite", cwd=shop, env=WIDE_OUTPUT, check=False
+        "init", "inner", "-d", "sqlite", "-y", cwd=shop, env=WIDE_OUTPUT, check=False
     )
     assert_clean_failure(result, "Cannot create a project inside")
     assert not (shop / "inner").exists()

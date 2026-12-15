@@ -1,8 +1,10 @@
 """Happy-path end-to-end tests for the real ``pyarch`` CLI on SQLite projects.
 
+Every scenario runs for both ``--access sync`` and ``--access async`` projects.
 Covers generation, naming, the manifest report, migrations, the generated
-quality gates, the running app (via ``fastapi.testclient``) and the generated
-CI workflow executed against a clean ``git clone`` (historical bug 3).
+quality gates, the running app (via ``fastapi.testclient``), integrations
+applied at ``init -i`` time and the generated CI workflow executed against a
+clean ``git clone`` (historical bug 3).
 """
 
 import json
@@ -58,32 +60,42 @@ class Project:
     workspace: Path
     directory: Path
     layout: Layout
+    access: str
     ci_env: Mapping[str, str]
     init_result: subprocess.CompletedProcess[str]
 
 
-@pytest.fixture(
-    scope="module",
-    params=["default", "custom"],
-    ids=["default-paths", "custom-paths"],
-)
+_ACCESS_MODES = ("sync", "async")
+
+_PROJECT_PARAMS = [
+    pytest.param((layout, access), id=f"{layout}-paths-{access}")
+    for layout in _LAYOUTS
+    for access in _ACCESS_MODES
+]
+
+
+@pytest.fixture(scope="module", params=_PROJECT_PARAMS)
 def project(
     request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Project:
-    """Init one SQLite project per layout and run the whole generation chain.
+    """Init one SQLite project per layout and access mode, then run the chain.
 
     Every test below only reads or re-runs commands on it; the expensive
-    `pyarch init` (which installs dependencies) happens once per layout.
+    `pyarch init` (which installs dependencies) happens once per combination.
     """
 
-    layout = _LAYOUTS[str(request.param)]
-    workspace = tmp_path_factory.mktemp(f"workflow-{request.param}")
+    layout_name, access = request.param
+    layout = _LAYOUTS[layout_name]
+    workspace = tmp_path_factory.mktemp(f"workflow-{layout_name}-{access}")
     init_result = run_pyarch(
         "init",
         "shop",
         "-d",
         "sqlite",
+        "--access",
+        access,
+        "-y",
         *layout.init_options,
         cwd=workspace,
         timeout=1800,
@@ -107,6 +119,7 @@ def project(
         workspace=workspace,
         directory=project_dir,
         layout=layout,
+        access=access,
         ci_env=ci_env,
         init_result=init_result,
     )
@@ -326,6 +339,7 @@ def test_info_lists_modules_and_integrations(project: Project) -> None:
     output = result.stdout
     assert "shop" in output
     assert "sqlite" in output
+    assert re.search(rf"DB access\W+{project.access}\b", output), output
     assert "book, order, author, person, news, category" in output
     assert "auth, redis" in output
 
@@ -380,25 +394,63 @@ def test_migrations_and_quality_gates_pass(project: Project) -> None:
 
 def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
     package = project.layout.application
-    snippet = textwrap.dedent(
-        f"""
+    if project.access == "async":
+        create_schema = textwrap.dedent(
+            """
+            async def create_schema() -> None:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.create_all)
+                # Connections must not outlive this event loop.
+                await engine.dispose()
+
+
+            asyncio.run(create_schema())
+            """
+        )
+        smoke_url, smoke_test_url = (
+            "sqlite+aiosqlite:///./e2e_smoke.db",
+            "sqlite+aiosqlite:///./e2e_smoke_test.db",
+        )
+    else:
+        create_schema = "Base.metadata.create_all(bind=engine)\n"
+        smoke_url, smoke_test_url = (
+            "sqlite:///./e2e_smoke.db",
+            "sqlite:///./e2e_smoke_test.db",
+        )
+    snippet = (
+        textwrap.dedent(
+            f"""
+        import asyncio
+        import contextlib
+
         import {package}.models  # noqa: F401
         from {package}.db.session import Base, engine
         from {package}.main import app
         from fastapi.testclient import TestClient
 
-        Base.metadata.create_all(bind=engine)
-        client = TestClient(app)
+        """
+        )
+        + create_schema
+        + textwrap.dedent(
+            """
+        # One portal (event loop) for the whole session, as async engines need.
+        stack = contextlib.ExitStack()
+        client = stack.enter_context(TestClient(app))
+        """
+        )
+    )
+    snippet += textwrap.dedent(
+        """
 
         assert client.get("/health").status_code == 200
 
         books = "/api/v1/books/"
-        created = client.post(books, json={{"title": "E2E book"}})
+        created = client.post(books, json={"title": "E2E book"})
         assert created.status_code == 201, created.text
         book = created.json()
         assert book["title"] == "E2E book"
 
-        got = client.get(f"{{books}}{{book['id']}}")
+        got = client.get(f"{books}{book['id']}")
         assert got.status_code == 200 and got.json()["id"] == book["id"], got.text
 
         listed = client.get(books)
@@ -406,59 +458,60 @@ def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
         assert [item["id"] for item in listed.json()] == [book["id"]]
 
         patched = client.patch(
-            f"{{books}}{{book['id']}}", json={{"title": "Renamed book"}}
+            f"{books}{book['id']}", json={"title": "Renamed book"}
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["title"] == "Renamed book"
 
-        null_title = client.patch(f"{{books}}{{book['id']}}", json={{"title": None}})
+        null_title = client.patch(f"{books}{book['id']}", json={"title": None})
         assert null_title.status_code == 422, null_title.text
 
-        deleted = client.delete(f"{{books}}{{book['id']}}")
+        deleted = client.delete(f"{books}{book['id']}")
         assert deleted.status_code == 204, deleted.text
-        assert client.get(f"{{books}}{{book['id']}}").status_code == 404
+        assert client.get(f"{books}{book['id']}").status_code == 404
 
         registered = client.post(
             "/api/v1/auth/register",
-            json={{
+            json={
                 "username": "e2e_user",
                 "email": "e2e@example.com",
                 "password": "Secret123!",
-            }},
+            },
         )
         assert registered.status_code == 201, registered.text
         tokens = client.post(
             "/api/v1/auth/login",
-            data={{"username": "e2e_user", "password": "Secret123!"}},
+            data={"username": "e2e_user", "password": "Secret123!"},
         )
         assert tokens.status_code == 200, tokens.text
-        header = {{"Authorization": f"Bearer {{tokens.json()['access_token']}}"}}
+        header = {"Authorization": f"Bearer {tokens.json()['access_token']}"}
         me = client.get("/api/v1/auth/users/me", headers=header)
         assert me.status_code == 200, me.text
         assert me.json()["username"] == "e2e_user"
 
         orders = "/api/v1/orders/"
         assert client.get(orders).status_code == 401
-        order = client.post(orders, json={{"title": "Guarded"}}, headers=header)
+        order = client.post(orders, json={"title": "Guarded"}, headers=header)
         assert order.status_code == 201, order.text
         assert client.get(orders, headers=header).status_code == 200
 
         authors = "/api/v1/authors/"
-        author = client.post(authors, json={{"title": "Written"}})
+        author = client.post(authors, json={"title": "Written"})
         assert author.status_code == 201, author.text
         author_id = author.json()["id"]
-        first = client.get(f"{{authors}}{{author_id}}")
-        second = client.get(f"{{authors}}{{author_id}}")
+        first = client.get(f"{authors}{author_id}")
+        second = client.get(f"{authors}{author_id}")
         assert first.status_code == 200, first.text
         assert second.json() == first.json()
 
+        stack.close()
         print("SMOKE_OK")
         """
     )
     smoke_env = {
         **project.ci_env,
-        "DATABASE_URL": "sqlite:///./e2e_smoke.db",
-        "TEST_DATABASE_URL": "sqlite:///./e2e_smoke_test.db",
+        "DATABASE_URL": smoke_url,
+        "TEST_DATABASE_URL": smoke_test_url,
     }
     result = run_in_venv(
         project.directory,
@@ -523,3 +576,84 @@ def test_ci_workflow_passes_on_clean_clone(project: Project, tmp_path: Path) -> 
     if auth_needed:
         assert (clone / "certs/private.pem").is_file()
         assert (clone / "certs/public.pem").is_file()
+
+
+@pytest.fixture(scope="module", params=_ACCESS_MODES)
+def integrated(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Project:
+    """A project created with `init -i auth -i redis`: integrations at init time."""
+
+    access = str(request.param)
+    workspace = tmp_path_factory.mktemp(f"init-integrations-{access}")
+    init_result = run_pyarch(
+        "init",
+        "shop",
+        "-d",
+        "sqlite",
+        "--access",
+        access,
+        "-i",
+        "auth",
+        "-i",
+        "redis",
+        "-y",
+        cwd=workspace,
+        timeout=1800,
+    )
+    project_dir = workspace / "shop"
+    ci_env, _steps = parse_ci_workflow(project_dir / ".github/workflows/ci.yml")
+    return Project(
+        workspace=workspace,
+        directory=project_dir,
+        layout=_LAYOUTS["default"],
+        access=access,
+        ci_env=ci_env,
+        init_result=init_result,
+    )
+
+
+def test_init_applies_integrations_and_generated_project_passes_gates(
+    integrated: Project,
+) -> None:
+    root = integrated.directory
+    assert "Project created" in integrated.init_result.stdout
+    assert (root / "app/auth/routes.py").is_file()
+    assert (root / "app/infra/redis/cache.py").is_file()
+
+    info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
+    assert "auth, redis" in info
+    assert re.search(rf"DB access\W+{integrated.access}\b", info), info
+
+    # Modules generated on top of the init-time integrations.
+    run_pyarch("generate", "module", "order", "--protected", "--cache", cwd=root)
+    run_pyarch("generate", "module", "note", "--public", "--no-cache", cwd=root)
+    info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
+    assert re.search(r"Protected\W+order\b", info), info
+    assert re.search(r"Cached\W+order\b", info), info
+
+    for command in (
+        ("uv", "run", "pytest"),
+        ("uv", "run", "ruff", "check", "app", "tests"),
+        ("uv", "run", "mypy", "app", "tests"),
+    ):
+        run_in_venv(root, command, integrated.ci_env)
+
+
+def test_init_rejects_unknown_integration(workspace: Path) -> None:
+    result = run_pyarch(
+        "init",
+        "shop",
+        "-d",
+        "sqlite",
+        "-i",
+        "kafka",
+        "-y",
+        cwd=workspace,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, describe(result)
+    assert "Traceback" not in output, describe(result)
+    assert "Unknown integration" in output, describe(result)
+    assert list(workspace.iterdir()) == []
