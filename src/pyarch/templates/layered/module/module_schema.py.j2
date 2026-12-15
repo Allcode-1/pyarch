@@ -32,3 +32,10 @@ class {{ model_name }}Read(BaseModel):
     description: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class {{ model_name }}Page(BaseModel):
+    items: list[{{ model_name }}Read]
+    total: int
+    limit: int
+    offset: int

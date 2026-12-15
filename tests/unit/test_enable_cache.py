@@ -240,7 +240,7 @@ def test_enable_cache_multi_word_module_keeps_dashed_url(tmp_path: Path) -> None
     assert 'MODULE_PATH = "/api/v1/book-stores"' in test_text
     assert "def test_book_store_get_is_cached(client, fake_cache):" in test_text
     router_text = read(project / "backend" / "api" / "v1" / "book_store.py")
-    assert '@router.get("", response_model=list[BookStoreRead])' in router_text
+    assert '@router.get("", response_model=BookStorePage)' in router_text
     assert load_manifest(project).state.cached_modules == ["book_store"]
 
 

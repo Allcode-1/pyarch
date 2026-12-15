@@ -78,6 +78,9 @@ Underscores become dashes in the URL only: `book_store` produces the
 Collection routes have no trailing slash (`/api/v1/books`, not
 `/api/v1/books/`), so requests are never redirected. Create and update schemas
 reject unknown fields with a 422.
+The collection route takes `limit` and `offset` and returns a page:
+`{"items": [...], "total": 237, "limit": 50, "offset": 0}`. `total` counts all
+rows with a separate `count(*)`, so clients can show page numbers.
 Two modules can not share a table: `book` and `books` both map to `books`, so
 the second one is rejected. With the auth integration, names mapping to `users`
 or `refresh_sessions` are rejected as well.

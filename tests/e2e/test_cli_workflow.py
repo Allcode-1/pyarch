@@ -472,7 +472,9 @@ def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
 
         listed = client.get(books, follow_redirects=False)
         assert listed.status_code == 200, listed.text
-        assert [item["id"] for item in listed.json()] == [book["id"]]
+        page = listed.json()
+        assert [item["id"] for item in page["items"]] == [book["id"]]
+        assert page["total"] == 1
 
         patched = client.patch(
             f"{books}/{book['id']}", json={"title": "Renamed book"}
@@ -530,7 +532,8 @@ def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
         store = client.post(stores, json={"title": "Dashed"}, follow_redirects=False)
         assert store.status_code == 201, store.text
         listed_stores = client.get(stores, follow_redirects=False)
-        assert [item["id"] for item in listed_stores.json()] == [store.json()["id"]]
+        stores_page = listed_stores.json()
+        assert [item["id"] for item in stores_page["items"]] == [store.json()["id"]]
         assert client.get("/api/v1/book_stores").status_code == 404
 
         stack.close()

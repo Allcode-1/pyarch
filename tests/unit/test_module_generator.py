@@ -467,7 +467,7 @@ def test_render_module_uses_slashless_dashed_collection_routes(
     files = {path.parent.name: content for path, content in rendered.items()}
 
     router = files["v1"]
-    assert '@router.get("", response_model=list[BookStoreRead])' in router
+    assert '@router.get("", response_model=BookStorePage)' in router
     assert '@router.post(\n    "",' in router
     assert '"/"' not in router
     assert '"/{book_store_id}"' in router

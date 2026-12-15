@@ -20,9 +20,8 @@ from {{ app_package }}.repositories.{{ module_name }} import (
 )
 from {{ app_package }}.schemas.{{ module_name }} import (
     {{ model_name }}Create,
-{% if cached %}
+    {{ model_name }}Page,
     {{ model_name }}Read,
-{% endif %}
     {{ model_name }}Update,
 )
 {% if cached %}
@@ -50,12 +49,15 @@ class {{ model_name }}Service:
 
         return {{ module_name }}
 
-    {{ def_ }} list(
-        self,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> list[{{ model_name }}]:
-        return {{ await_ }}self.repository.list(limit, offset)
+    {{ def_ }} list(self, limit: int, offset: int = 0) -> {{ model_name }}Page:
+        items = {{ await_ }}self.repository.list(limit, offset)
+        total = {{ await_ }}self.repository.count()
+        return {{ model_name }}Page(
+            items=[{{ model_name }}Read.model_validate(item) for item in items],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
 {% if cached %}
 
     {{ def_ }} get(self, {{ module_name }}_id: int) -> {{ model_name }}Read:

@@ -217,8 +217,9 @@ def test_book_module_crud_over_http(project: Project) -> None:
 
     status, listed = http("GET", collection)
     assert status == 200, f"list returned {status}: {listed}"
-    assert isinstance(listed, list)
-    assert {item["id"] for item in listed} >= {book_id, second_id}
+    assert isinstance(listed, dict)
+    assert {item["id"] for item in listed["items"]} >= {book_id, second_id}
+    assert listed["total"] >= 2
 
     status, patched = http(
         "PATCH", project.url(f"/api/v1/books/{book_id}"), {"title": "Dune (revised)"}
@@ -353,8 +354,9 @@ def test_auth_integration_and_protected_order_module(project: Project) -> None:
 
     status, listed = http("GET", orders, headers=auth)
     assert status == 200, f"protected list returned {status}: {listed}"
-    assert isinstance(listed, list)
-    assert [item["id"] for item in listed] == [created["id"]]
+    assert isinstance(listed, dict)
+    assert [item["id"] for item in listed["items"]] == [created["id"]]
+    assert listed["total"] == 1
 
     status, _ = http("GET", project.url(f"/api/v1/orders/{created['id']}"))
     assert status == 401, "protected item route also requires a token"

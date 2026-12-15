@@ -79,7 +79,9 @@ def test_{{ resource_name }}_list_supports_pagination(client):
     )
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [second["id"]]
+    page = response.json()
+    assert [item["id"] for item in page["items"]] == [second["id"]]
+    assert (page["total"], page["limit"], page["offset"]) == (2, 1, 1)
 
 
 def test_{{ module_name }}_patch_rejects_null_title(client):

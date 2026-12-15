@@ -17,6 +17,7 @@ from {{ app_package }}.infra.redis.cache import Cache, get_cache
 {% endif %}
 from {{ app_package }}.schemas.{{ module_name }} import (
     {{ model_name }}Create,
+    {{ model_name }}Page,
     {{ model_name }}Read,
     {{ model_name }}Update,
 )
@@ -45,7 +46,7 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
     return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).create(payload)
 
 
-@router.get("", response_model=list[{{ model_name }}Read])
+@router.get("", response_model={{ model_name }}Page)
 {{ def_ }} list_{{ resource_name }}_router(
     db: DbSession,
     pagination: PaginationDep,

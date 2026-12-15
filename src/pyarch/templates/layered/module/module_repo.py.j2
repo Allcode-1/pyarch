@@ -1,7 +1,7 @@
 {% set is_async = access == "async" %}
 {% set def_ = "async def" if is_async else "def" %}
 {% set await_ = "await " if is_async else "" %}
-from sqlalchemy import select
+from sqlalchemy import func, select
 {% if is_async %}
 from sqlalchemy.ext.asyncio import AsyncSession
 {% else %}
@@ -59,6 +59,10 @@ class {{ model_name }}Repository:
 {% else %}
         return list(self.db.scalars(resources).all())
 {% endif %}
+
+    {{ def_ }} count(self) -> int:
+        statement = select(func.count()).select_from({{ model_name }})
+        return {{ await_ }}self.db.scalar(statement) or 0
 
     def update(
         self,
