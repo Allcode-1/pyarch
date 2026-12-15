@@ -253,4 +253,5 @@ REDIS_SPEC = IntegrationSpec(
     tracked_files=redis_tracked_files,
     tracked_dirs=redis_tracked_dirs,
     generate=generate_redis_integration,
+    summary="Redis cache for single-item reads",
 )

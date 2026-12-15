@@ -3,22 +3,25 @@ from typing import Annotated
 
 import typer
 
+from pyarch.cli import prompts
 from pyarch.cli.common import (
     DiffOption,
     DryRunOption,
+    abort,
     console,
     ensure_diff_with_dry_run,
     execute_or_exit,
     print_next_steps,
     run_dry_or_exit,
 )
-from pyarch.config.manifest import load_manifest
+from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine, ProjectManifest
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
 from pyarch.generators.integration.redis import (
     REDIS_COMPOSE_BODY,
     REDIS_INTEGRATION_NAME,
 )
+from pyarch.generators.integration.registry import INTEGRATIONS
 from pyarch.services.add_integration import add_integration
 from pyarch.services.enable_cache import enable_cache
 
@@ -30,15 +33,17 @@ REDIS_IMAGE = REDIS_COMPOSE_BODY[0].removeprefix("image: ")
 @app.command("integration")
 def add_integration_command(
     integration_name: Annotated[
-        str,
-        typer.Argument(help="Integration name."),
-    ],
+        str | None,
+        typer.Argument(help="Integration name (asked for when omitted)."),
+    ] = None,
     dry_run: DryRunOption = False,
     show_diff: DiffOption = False,
 ) -> None:
     """Add a supported integration to the current project."""
 
     ensure_diff_with_dry_run(show_diff, dry_run)
+    if integration_name is None:
+        integration_name = choose_integration()
     if dry_run:
         run_dry_or_exit(
             lambda root: add_integration(integration_name, start=root),
@@ -91,6 +96,25 @@ def add_cache_command(
         console.print(f"  [dim]{file_path.relative_to(project_root)}[/dim]")
 
     print_next_steps([restart_step(load_manifest(project_root))])
+
+
+def choose_integration() -> str:
+    """Ask which of the not yet installed integrations to add."""
+
+    if not prompts.is_interactive():
+        abort("Missing integration name: run `pyarch add integration <name>`")
+    installed = execute_or_exit(
+        lambda: load_manifest(find_project_root()).state.integrations
+    )
+    available = [name for name in INTEGRATIONS if name not in installed]
+    if not available:
+        console.print("All available integrations are already installed.")
+        raise typer.Exit()
+    return prompts.select(
+        "Integration",
+        [(integration, integration) for integration in available],
+        hints={name: INTEGRATIONS[name].summary for name in available},
+    )
 
 
 def integration_next_steps(project_root: Path, integration_name: str) -> list[str]:

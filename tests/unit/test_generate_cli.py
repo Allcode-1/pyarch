@@ -2,6 +2,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from prompt_fakes import CANCEL, FakePrompts, install_fake_prompts
 from typer.testing import CliRunner
 
 from pyarch.cli import generate
@@ -12,6 +13,11 @@ from pyarch.services import create_module as create_module_service
 from pyarch.services.create_module import GeneratedModule, create_module
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def fake_prompts(monkeypatch: pytest.MonkeyPatch) -> FakePrompts:
+    return install_fake_prompts(monkeypatch)
 
 
 def install_fake_create_module(
@@ -165,3 +171,139 @@ def test_generate_module_diff_requires_dry_run(
 
     assert result.exit_code == 1
     assert "--diff" in result.output
+
+
+def project_with_integrations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *integrations: str
+) -> None:
+    create_manifest(tmp_path, "demo", DatabaseEngine.SQLITE)
+    manifest = load_manifest(tmp_path)
+    manifest.state.integrations.extend(integrations)
+    save_manifest(tmp_path, manifest)
+    monkeypatch.chdir(tmp_path)
+
+
+def test_generate_module_non_interactive_defaults_to_plain_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    fake_prompts.interactive = False
+    project_with_integrations(monkeypatch, tmp_path, "auth", "redis")
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(app, ["generate", "module", "tasks"])
+
+    assert result.exit_code == 0, result.output
+    assert received == {"module_name": "tasks", "protected": False, "cached": False}
+    assert fake_prompts.asked == []
+
+
+def test_generate_module_missing_name_without_tty_aborts(
+    monkeypatch: pytest.MonkeyPatch, fake_prompts: FakePrompts
+) -> None:
+    fake_prompts.interactive = False
+    received = install_fake_create_module(monkeypatch, lambda name: pytest.fail(name))
+
+    result = runner.invoke(app, ["generate", "module"])
+
+    assert result.exit_code == 1
+    assert "Missing module name" in result.output
+    assert received == {}
+
+
+def test_generate_module_asks_for_name_and_installed_integrations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    project_with_integrations(monkeypatch, tmp_path, "auth", "redis")
+    fake_prompts.answer("Module name", "tasks")
+    fake_prompts.answer("Protect routes with auth?", True)
+    fake_prompts.answer("Cache single-item reads in Redis?", False)
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(app, ["generate", "module"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_prompts.asked == [
+        "Module name",
+        "Protect routes with auth?",
+        "Cache single-item reads in Redis?",
+    ]
+    assert received == {"module_name": "tasks", "protected": True, "cached": False}
+
+
+def test_generate_module_skips_questions_without_integrations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    project_with_integrations(monkeypatch, tmp_path)
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(app, ["generate", "module", "tasks"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_prompts.asked == []
+    assert received == {"module_name": "tasks", "protected": False, "cached": False}
+
+
+def test_generate_module_asks_only_about_installed_integration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    project_with_integrations(monkeypatch, tmp_path, "redis")
+    fake_prompts.answer("Cache single-item reads in Redis?", True)
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(app, ["generate", "module", "tasks"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_prompts.asked == ["Cache single-item reads in Redis?"]
+    assert received == {"module_name": "tasks", "protected": False, "cached": True}
+
+
+def test_generate_module_flags_skip_questions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    project_with_integrations(monkeypatch, tmp_path, "auth", "redis")
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(
+        app, ["generate", "module", "tasks", "--public", "--no-cache"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert fake_prompts.asked == []
+    assert received == {"module_name": "tasks", "protected": False, "cached": False}
+
+
+def test_generate_module_cancelled_prompt_creates_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    project_with_integrations(monkeypatch, tmp_path, "auth")
+    fake_prompts.answer("Protect routes with auth?", CANCEL)
+    received = install_fake_create_module(
+        monkeypatch, lambda name: module_result(tmp_path, name)
+    )
+
+    result = runner.invoke(app, ["generate", "module", "tasks"])
+
+    assert result.exit_code == 1
+    assert "Cancelled" in result.output
+    assert received == {}
+
+
+def test_generate_module_prompts_outside_project_report_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_prompts: FakePrompts
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(app, ["generate", "module"])
+
+    assert result.exit_code == 1
+    assert fake_prompts.asked == []

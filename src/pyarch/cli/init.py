@@ -1,18 +1,38 @@
-import sys
+import shutil
+from functools import partial
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from pyarch.cli import prompts
+from pyarch.cli.add import REDIS_IMAGE
 from pyarch.cli.common import (
     abort,
     console,
     execute_or_exit,
     print_next_steps,
 )
-from pyarch.config.models import DatabaseEngine, ProjectPaths
-from pyarch.services.create_project import create_project
+from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
+from pyarch.generators.integration.registry import INTEGRATIONS
+from pyarch.services.add_integration import add_integration
+from pyarch.services.create_project import PROJECT_NAME_PATTERN, create_project
 
 app = typer.Typer(no_args_is_help=True)
+
+DEFAULT_PATHS = ProjectPaths()
+DEFAULT_ACCESS = DatabaseAccess.ASYNC
+DEFAULT_ENGINE = DatabaseEngine.POSTGRES
+
+DATABASE_HINTS = {
+    DatabaseEngine.POSTGRES: "Docker Compose stack: API + Postgres",
+    DatabaseEngine.SQLITE: "local file, no Docker",
+}
+ACCESS_HINTS = {
+    DatabaseAccess.ASYNC: "asyncpg / aiosqlite, async def routes",
+    DatabaseAccess.SYNC: "psycopg / sqlite3, def routes",
+}
 
 
 @app.command("init")
@@ -26,78 +46,217 @@ def init_project(
         typer.Option(
             "--database",
             "-d",
-            help="Database backend.",
+            help="Database backend (default: postgres).",
             case_sensitive=False,
         ),
     ] = None,
+    access: Annotated[
+        DatabaseAccess | None,
+        typer.Option(
+            "--access",
+            "-a",
+            help="Database access mode for the whole project (default: async).",
+            case_sensitive=False,
+        ),
+    ] = None,
+    integrations: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--integration",
+            "-i",
+            help=(
+                "Integration to add right away (repeatable). "
+                f"Available: {', '.join(INTEGRATIONS)}."
+            ),
+        ),
+    ] = None,
     app_dir: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--app-dir",
-            help="Application package name.",
+            help="Application package name (default: app).",
         ),
-    ] = "app",
+    ] = None,
     tests_dir: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--tests-dir",
-            help="Tests package name.",
+            help="Tests package name (default: tests).",
         ),
-    ] = "tests",
+    ] = None,
     migrations_dir: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--migrations-dir",
-            help="Migrations directory (relative POSIX path).",
+            help="Migrations directory (relative POSIX path, default: alembic).",
         ),
-    ] = "alembic",
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Never prompt: use defaults for everything not given as a flag.",
+        ),
+    ] = False,
 ) -> None:
     """Create a new FastAPI project."""
 
+    interactive = not yes and prompts.is_interactive()
+    chosen_integrations = normalize_integrations(integrations)
+    if interactive:
+        console.print(
+            "[bold cyan]pyarch init[/bold cyan] [dim]· new FastAPI project"
+            " · Ctrl-C to cancel[/dim]\n"
+        )
+
     name = project_name
     if name is None:
-        if not stdin_is_interactive():
+        if not interactive:
             abort("Missing project name: run `pyarch init <name>`")
-        name = str(typer.prompt("Project name")).strip()
-        if database is None:
-            database = prompt_database()
-    engine = database if database is not None else DatabaseEngine.POSTGRES
+        name = prompts.text("Project name", validate=validate_project_name)
 
-    console.print(f"Creating [bold]{name}[/bold] with [cyan]{engine.value}[/cyan]...")
+    if database is None:
+        database = (
+            prompts.select(
+                "Database",
+                [(engine.value, engine) for engine in DatabaseEngine],
+                default=DEFAULT_ENGINE,
+                hints=DATABASE_HINTS,
+            )
+            if interactive
+            else DEFAULT_ENGINE
+        )
+    if access is None:
+        access = (
+            prompts.select(
+                "Database access",
+                [(mode.value, mode) for mode in DatabaseAccess],
+                default=DEFAULT_ACCESS,
+                hints=ACCESS_HINTS,
+            )
+            if interactive
+            else DEFAULT_ACCESS
+        )
+    if integrations is None and interactive:
+        chosen_integrations = [
+            name
+            for name, spec in INTEGRATIONS.items()
+            if prompts.confirm(f"Add {name}?", hint=spec.summary)
+        ]
+
+    paths_given = any(
+        value is not None for value in (app_dir, tests_dir, migrations_dir)
+    )
+    if (
+        interactive
+        and not paths_given
+        and prompts.confirm(
+            "Rename default folders?",
+            hint=f"{DEFAULT_PATHS.application}/, {DEFAULT_PATHS.tests}/, "
+            f"{DEFAULT_PATHS.migrations}/",
+        )
+    ):
+        app_dir = prompts.text(
+            "App package folder",
+            default=DEFAULT_PATHS.application,
+            validate=path_validator("application"),
+        )
+        tests_dir = prompts.text(
+            "Tests folder",
+            default=DEFAULT_PATHS.tests,
+            validate=path_validator("tests"),
+        )
+        migrations_dir = prompts.text(
+            "Migrations folder",
+            default=str(DEFAULT_PATHS.migrations),
+            validate=path_validator("migrations"),
+        )
+    application = app_dir if app_dir is not None else DEFAULT_PATHS.application
+
+    console.print(
+        f"Creating [bold]{name}[/bold] with [cyan]{database.value}[/cyan]"
+        f" ([cyan]{access.value}[/cyan] access)..."
+    )
     project_dir = execute_or_exit(
         lambda: create_project(
             name,
-            engine,
+            database,
+            access=access,
             paths=ProjectPaths(
-                application=app_dir,
-                tests=tests_dir,
-                migrations=migrations_dir,
+                application=application,
+                tests=tests_dir if tests_dir is not None else DEFAULT_PATHS.tests,
+                migrations=(
+                    migrations_dir
+                    if migrations_dir is not None
+                    else DEFAULT_PATHS.migrations
+                ),
             ),
         ),
         status=f"Creating {name}...",
     )
+    apply_integrations(project_dir, chosen_integrations)
     console.print(f"[bold green]Project created:[/bold green] {project_dir}")
+    if chosen_integrations:
+        console.print(f"  [dim]integrations: {', '.join(chosen_integrations)}[/dim]")
 
     steps = [f"cd {name}", "pyarch db init"]
-    if engine is DatabaseEngine.SQLITE:
-        steps.append(f"uv run uvicorn {app_dir}.main:app --reload")
+    if database is DatabaseEngine.SQLITE:
+        if REDIS_INTEGRATION_NAME in chosen_integrations:
+            steps.append(f"docker run -d -p 6379:6379 {REDIS_IMAGE}")
+        steps.append(f"uv run uvicorn {application}.main:app --reload")
     else:
         steps.append("docker compose up -d")
     steps.append("Open http://localhost:8000/docs")
     print_next_steps(steps)
 
 
-def stdin_is_interactive() -> bool:
-    return sys.stdin.isatty()
+def normalize_integrations(requested: list[str] | None) -> list[str]:
+    """Validate `--integration` values and drop duplicates, keeping order."""
+
+    normalized: list[str] = []
+    for value in requested or []:
+        integration = value.strip().lower().replace("-", "_")
+        if integration not in INTEGRATIONS:
+            abort(
+                f"Unknown integration {value!r}. "
+                f"Available integrations: {', '.join(INTEGRATIONS)}"
+            )
+        if integration not in normalized:
+            normalized.append(integration)
+    return normalized
 
 
-def prompt_database() -> DatabaseEngine:
-    choices = ", ".join(engine.value for engine in DatabaseEngine)
-    while True:
-        answer = str(
-            typer.prompt(f"Database ({choices})", default=DatabaseEngine.POSTGRES.value)
-        )
+def apply_integrations(project_dir: Path, integrations: list[str]) -> None:
+    """Add integrations to the new project; on failure remove the project."""
+
+    try:
+        for integration in integrations:
+            execute_or_exit(
+                partial(add_integration, integration, start=project_dir),
+                status=f"Adding {integration} integration...",
+            )
+    except BaseException:
+        shutil.rmtree(project_dir, ignore_errors=True)
+        console.print(f"[dim]Removed {project_dir}[/dim]")
+        raise
+
+
+def validate_project_name(value: str) -> str | None:
+    if PROJECT_NAME_PATTERN.fullmatch(value.strip()):
+        return None
+    return (
+        "Use letters, digits, '.', '_' or '-', "
+        "starting and ending with a letter or digit"
+    )
+
+
+def path_validator(field: str) -> prompts.Validator:
+    def validate(value: str) -> str | None:
         try:
-            return DatabaseEngine(answer.strip().lower())
-        except ValueError:
-            console.print(f"[red]Choose one of: {choices}[/red]")
+            ProjectPaths(**{field: value.strip()})
+        except ValueError as error:
+            return str(error)
+        return None
+
+    return validate

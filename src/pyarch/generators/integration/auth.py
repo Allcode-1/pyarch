@@ -281,4 +281,5 @@ AUTH_SPEC = IntegrationSpec(
     tracked_files=auth_tracked_files,
     tracked_dirs=auth_tracked_dirs,
     generate=_generate_auth,
+    summary="JWT register/login/refresh, users table",
 )

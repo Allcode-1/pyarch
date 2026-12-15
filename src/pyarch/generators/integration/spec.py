@@ -13,3 +13,5 @@ class IntegrationSpec:
     tracked_files: Callable[[Path, ProjectManifest], tuple[Path, ...]]
     tracked_dirs: Callable[[Path, ProjectManifest], tuple[Path, ...]]
     generate: Callable[[Path, ProjectManifest], tuple[Path, ...]]
+    # One line for prompts and help: what the integration adds to a project.
+    summary: str = ""

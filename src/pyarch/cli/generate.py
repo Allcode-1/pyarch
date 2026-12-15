@@ -3,17 +3,21 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from pyarch.cli import prompts
 from pyarch.cli.common import (
     DiffOption,
     DryRunOption,
+    abort,
     console,
     ensure_diff_with_dry_run,
     execute_or_exit,
     print_next_steps,
     run_dry_or_exit,
 )
-from pyarch.config.manifest import load_manifest
+from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine
+from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
+from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
 from pyarch.services.create_module import create_module
 
 app = typer.Typer(no_args_is_help=True)
@@ -21,27 +25,39 @@ app = typer.Typer(no_args_is_help=True)
 
 @app.command("module")
 def generate_module(
-    module_name: Annotated[str, typer.Argument(help="Module name.")],
+    module_name: Annotated[
+        str | None,
+        typer.Argument(help="Module name (asked for when omitted)."),
+    ] = None,
     protected: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--protected",
-            help="Protect generated routes with the auth integration.",
+            "--protected/--public",
+            help=(
+                "Protect generated routes with the auth integration "
+                "(asked for when auth is installed and no flag is given)."
+            ),
         ),
-    ] = False,
+    ] = None,
     cached: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--cache",
-            help="Cache single-item reads in Redis (requires the redis integration).",
+            "--cache/--no-cache",
+            help=(
+                "Cache single-item reads in Redis, requires the redis integration "
+                "(asked for when redis is installed and no flag is given)."
+            ),
         ),
-    ] = False,
+    ] = None,
     dry_run: DryRunOption = False,
     show_diff: DiffOption = False,
 ) -> None:
     """Generate a CRUD module using the project's manifest."""
 
     ensure_diff_with_dry_run(show_diff, dry_run)
+    module_name, protected, cached = resolve_module_options(
+        module_name, protected, cached
+    )
     if dry_run:
         run_dry_or_exit(
             lambda root: create_module(
@@ -77,3 +93,39 @@ def generate_module(
             f"Restart the app (uv run uvicorn {app_package}.main:app --reload)"
         )
     print_next_steps(steps)
+
+
+def resolve_module_options(
+    module_name: str | None, protected: bool | None, cached: bool | None
+) -> tuple[str, bool, bool]:
+    """Fill in what the flags left open: ask when interactive, else use defaults.
+
+    Auth/cache questions are only asked when the integration they need is
+    installed in the project.
+    """
+
+    interactive = prompts.is_interactive()
+    if module_name is None and not interactive:
+        abort("Missing module name: run `pyarch generate module <name>`")
+
+    integrations: list[str] = []
+    if interactive and (module_name is None or protected is None or cached is None):
+        integrations = execute_or_exit(
+            lambda: load_manifest(find_project_root()).state.integrations
+        )
+
+    if module_name is None:
+        module_name = prompts.text("Module name", validate=validate_module_name)
+    if protected is None:
+        protected = AUTH_INTEGRATION_NAME in integrations and prompts.confirm(
+            "Protect routes with auth?"
+        )
+    if cached is None:
+        cached = REDIS_INTEGRATION_NAME in integrations and prompts.confirm(
+            "Cache single-item reads in Redis?"
+        )
+    return module_name, protected, cached
+
+
+def validate_module_name(value: str) -> str | None:
+    return None if value.strip() else "Module name cannot be empty"
