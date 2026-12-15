@@ -32,6 +32,15 @@ uses the configured paths.
 Integrations add their code under `app/infra/` (for example `app/infra/redis/`)
 only when enabled. Auth lives in `app/auth/`.
 
+The database layer follows the project's access mode (`database.access` in
+`pyarch.toml`, chosen at `pyarch init`). In an async project (the default)
+`app/db/session.py` exports `Base`, an `AsyncEngine` (`engine`),
+`SessionLocal = async_sessionmaker(...)` and the `get_db` dependency that
+yields an `AsyncSession`; routes, services and repositories are `async def`.
+Sync projects (`--access sync`) use `Engine`, `sessionmaker` and plain `def`.
+Generated tests are ordinary sync functions on `TestClient` in both modes. See
+[Configuration](configuration.md#database-access-mode).
+
 ## CRUD Modules
 
 `pyarch generate module <name>` adds:
@@ -43,12 +52,21 @@ only when enabled. Auth lives in `app/auth/`.
 - tests for every route;
 - model and router registration in the existing application.
 
+The code follows the project's access mode: `async def` routes, services and
+repositories on `AsyncSession` in async projects, `def` on `Session` in sync
+ones.
+
 Options:
 
-- `--protected` requires a valid access token on every route (needs the auth
-  integration);
-- `--cache` caches reads by id in Redis (needs the redis integration), see
-  [Integrations](integrations.md#caching-crud-modules).
+- `--protected` / `--public` requires (or not) a valid access token on every
+  route (needs the auth integration);
+- `--cache` / `--no-cache` caches reads by id in Redis (needs the redis
+  integration), see [Integrations](integrations.md#caching-crud-modules).
+
+Without these options `pyarch generate module` asks in an interactive terminal,
+and only when the matching integration is installed; otherwise the defaults
+(public, not cached) apply. The access mode is not an option here: it comes from
+the manifest.
 
 ## Naming
 
@@ -74,7 +92,7 @@ architecture = "layered"
 
 [database]
 engine = "postgres"
-access = "sync"
+access = "async"
 
 [paths]
 application = "app"
@@ -90,7 +108,9 @@ protected_modules = []
 
 `modules` lists every generated module; `integrations` lists enabled
 integrations; `cached_modules` and `protected_modules` track modules generated
-with `--cache` and `--protected`.
+with `--cache` and `--protected`. `database.access` is `"async"` or `"sync"`:
+the project-wide SQLAlchemy access mode, set by `pyarch init --access`. Manifests
+created before async support say `"sync"` and keep working unchanged.
 
 Commands read it instead of guessing from the file tree and update it after a
 successful change. Commit it with the rest of the project.

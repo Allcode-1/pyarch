@@ -6,6 +6,38 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Project-wide database access mode chosen at `pyarch init`: `--access` (`-a`)
+  `sync` or `async`. Async projects use `AsyncSession`, `async def` routes,
+  services and repositories, `asyncpg` (PostgreSQL) or `aiosqlite` (SQLite),
+  `sqlalchemy[asyncio]`, an async Alembic `env.py`, an async `redis.asyncio`
+  cache and threadpool password hashing. The mode is stored in
+  `pyarch.toml` (`database.access`); `generate module`, `add integration` and
+  `add cache` follow it. There is one engine per project.
+- `pyarch init` is interactive like `create-vite`: it asks only for what flags
+  did not set (name, database, access mode, integrations, custom paths).
+  `--integration` (`-i`, repeatable) adds `auth` / `redis` at creation;
+  `--yes` (`-y`) and non-interactive terminals use the defaults.
+- `pyarch generate module` without a name, `--protected` / `--public` or
+  `--cache` / `--no-cache` prompts for them (the last two only when the auth or
+  redis integration is installed); `pyarch add integration` without a name
+  shows a picker.
+
+### Changed
+
+- The default database access mode is now `async`: new projects are async unless
+  `--access sync` is passed. Sync output is unchanged and existing projects with
+  `access = "sync"` keep working.
+- Generated projects and PyArch CI use `actions/setup-python@v7`; v5 runs on
+  Node 20, which GitHub is retiring.
+
+### Fixed
+
+- The CLI no longer imports `click` directly, which broke the installed CLI with
+  newer Typer releases that vendor click. CI and the release checklist
+  smoke-test the wheel with the newest dependencies.
+
 ## [0.4.2] - 2026-12-09
 
 ### Added

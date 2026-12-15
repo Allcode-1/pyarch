@@ -23,7 +23,8 @@ that already has your code in it.
 ## Why PyArch?
 
 - **Less boilerplate.** A working API with PostgreSQL or SQLite, Alembic,
-  Docker Compose, tests and CI in one command.
+  Docker Compose, tests and CI in one command. Async SQLAlchemy by default,
+  sync on request.
 - **Full CRUD modules.** Model, schemas, repository, service, routes and tests,
   wired into the app automatically.
 - **Integrations on demand.** JWT auth with protected routes, Redis with
@@ -43,14 +44,22 @@ pip install pyarch-cli
 ## Quick Start
 
 ```bash
-pyarch init my_project      # PostgreSQL by default, or --database sqlite
+pyarch init my_project      # asks for the rest; async + PostgreSQL by default
 cd my_project
 pyarch db init              # create and apply the initial migration
 docker compose up -d
 ```
 
-`pyarch init` without a project name asks for the name and database
-interactively. `pyarch --version` prints the installed version.
+`pyarch init` asks only for what the flags did not set: project name, database,
+access mode (`sync` or `async`, async by default), integrations (auth, redis)
+and optional custom paths. Pass everything as flags, or `-y` / `--yes`, to skip
+the questions; a non-interactive terminal uses the defaults as well:
+
+```bash
+pyarch init my_project --database sqlite --access sync -i auth -i redis -y
+```
+
+`pyarch --version` prints the installed version.
 
 Open `http://127.0.0.1:8000/docs` for Swagger UI.
 
@@ -69,12 +78,17 @@ pyarch db upgrade -m "add books, orders, authors"
 
 | Command | Description |
 | --- | --- |
-| `pyarch init [<name>]` | Create a project (asks for a name when omitted) |
-| `pyarch generate module <name>` | Add a CRUD module (`--protected`, `--cache`) |
-| `pyarch add integration <auth\|redis>` | Add an integration |
+| `pyarch init [<name>]` | Create a project (`--database`, `--access`, `--integration`, `--yes`; prompts for what is missing) |
+| `pyarch generate module [<name>]` | Add a CRUD module (`--protected\|--public`, `--cache\|--no-cache`; prompts for what is missing) |
+| `pyarch add integration [<auth\|redis>]` | Add an integration (shows a picker when omitted) |
+| `pyarch add cache <module>` | Enable Redis caching for an existing module |
 | `pyarch db init` | Create and apply the initial migration |
 | `pyarch db upgrade -m <message>` | Generate and apply a migration, restart the API |
 | `pyarch info` | Show the project configuration |
+
+The database access mode (`sync` or `async`) is chosen once, at `pyarch init`,
+and applies to the whole project: modules and integrations follow it. See
+[Configuration](https://github.com/Allcode-1/pyarch/blob/main/docs/configuration.md#database-access-mode).
 
 `generate` and `add` accept `--dry-run` and `--diff`. Run `pyarch <command> --help`
 for all options.

@@ -44,6 +44,21 @@ Scanning the file tree shows which files exist, not which choices produced them.
 `pyarch.toml` stores those choices, so commands never guess the architecture,
 database or enabled features.
 
+## Access Mode
+
+`database.access` in the manifest (`sync` or `async`) is chosen at `pyarch init`
+and applies to the whole project. Generators pass it to the templates as the
+`access` variable, so `generate module`, `add integration` and `add cache`
+render code that matches the existing engine and session. One engine per
+project: see [Configuration](configuration.md#one-engine-per-project).
+
+## Prompts
+
+When a required option is missing, commands ask for it interactively; flags
+always win, and `--yes` or a non-interactive terminal skips the questions in
+favour of defaults. Prompts only collect input: the generation itself is the
+same code path as with flags.
+
 ## Templates
 
 Templates are Jinja2 with `StrictUndefined`: missing template context fails

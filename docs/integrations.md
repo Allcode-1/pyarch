@@ -1,7 +1,12 @@
 # Integrations
 
-Integrations are added with `pyarch add integration <name>`. Each one installs
+Integrations are added with `pyarch add integration <name>`, or picked from a
+list when the name is omitted in an interactive terminal; `pyarch init
+--integration <name>` adds them while creating the project. Each one installs
 its dependencies, generates its code and registers its settings section.
+
+Integrations follow the project's database access mode (`database.access`):
+in an async project the generated code is async, in a sync project it is sync.
 
 ## Auth
 
@@ -24,6 +29,9 @@ Adds JWT authentication with generated RSA keys and a `User` model.
   special characters, up to 72 bytes.
 - Refresh tokens rotate on every use; reusing a revoked token revokes the whole
   token family.
+- In async projects password hashing and verification (bcrypt, CPU-bound) run
+  in a threadpool via `await run_in_threadpool(...)`, so they do not block the
+  event loop; routes and database access are `async def` on `AsyncSession`.
 
 Protect a module's routes with `pyarch generate module <name> --protected`.
 
@@ -41,7 +49,8 @@ Adds:
 - for PostgreSQL projects, a `redis` service in `docker-compose.yml`; the api
   service gets `REDIS__URL` and `depends_on: redis` (`service_started`, so an
   unhealthy cache never blocks the API);
-- a test fixture that replaces Redis with in-memory `fakeredis`.
+- a test fixture that replaces Redis with in-memory `fakeredis`
+  (`FakeAsyncRedis` in async projects).
 
 After adding Redis, make the running application use it: on PostgreSQL projects
 run `pyarch db upgrade -m "add redis"` (it rebuilds the API service and starts
@@ -66,6 +75,11 @@ Requires the redis integration; can be combined with `--protected`.
   `REDIS__FAILURE_COOLDOWN_SECONDS` (30 by default), so an unavailable Redis
   costs one connection timeout instead of one per request; invalidation is
   always attempted.
+
+In async projects the cache uses `redis.asyncio`: `RedisCache.get`, `set` and
+`delete` are coroutines and the generated services `await` them. Sync projects
+use the blocking `redis` client. Degradation and cooldown behave the same in
+both.
 
 Enable caching for a module that was already generated without `--cache`:
 

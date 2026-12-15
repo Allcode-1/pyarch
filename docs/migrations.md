@@ -17,6 +17,13 @@ SQLite projects have no containers to start: PyArch runs the Alembic commands
 directly and prints how to launch the app locally,
 `uv run uvicorn <app_package>.main:app --reload`.
 
+Async projects (the default) run the same commands. Their `alembic/env.py`
+creates an async engine (`async_engine_from_config`, `NullPool`), runs the
+migrations through `connection.run_sync(...)` and starts them with
+`asyncio.run(...)`, so `DATABASE_URL` uses the async driver
+(`postgresql+asyncpg://` or `sqlite+aiosqlite://`). Sync projects keep the
+classic synchronous `env.py`.
+
 ## `pyarch db upgrade`
 
 ```bash
