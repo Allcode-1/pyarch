@@ -4,7 +4,12 @@ Create a base for any project.
 
 from pathlib import Path
 
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
@@ -17,6 +22,7 @@ from pyarch.generators.common.gitignore import (
 )
 from pyarch.generators.common.renderer import create_file_from_template
 from pyarch.generators.integration.redis import REDIS_IMAGE
+from pyarch.generators.layouts import Layout, get_layout
 
 # Must match the python image in the Dockerfile and the CI interpreter.
 PROJECT_PYTHON_VERSION = "3.13"
@@ -28,6 +34,7 @@ def create_base_dir(
     database: DatabaseEngine,
     *,
     access: DatabaseAccess,
+    architecture: Architecture = Architecture.LAYERED,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> Path:
 
@@ -56,7 +63,7 @@ def create_base_dir(
         create_dockerignore(project_dir, paths=paths)
         create_docker_compose(project_dir, access=access)
 
-    create_ruff_config(project_dir, paths=paths)
+    create_ruff_config(project_dir, get_layout(architecture, project_dir, paths))
     create_ci_workflow(project_dir, database, access=access, paths=paths)
 
     # docs
@@ -99,16 +106,14 @@ def create_docker_compose(project_dir: Path, *, access: DatabaseAccess) -> None:
     )
 
 
-def create_ruff_config(
-    project_dir: Path,
-    *,
-    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
-) -> None:
+def create_ruff_config(project_dir: Path, layout: Layout) -> None:
     create_file_from_template(
         template_name="project/base/ruff.toml.j2",
         output_path=project_dir / "ruff.toml",
-        app_package=paths.application,
-        migrations_dir=paths.migrations,
+        app_package=layout.app_package,
+        migrations_dir=layout.paths.migrations,
+        models_registry=layout.models_registry.relative_to(project_dir).as_posix(),
+        router_registry=layout.router_registry.relative_to(project_dir).as_posix(),
     )
 
 

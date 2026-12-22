@@ -13,10 +13,20 @@ from pyarch.cli.common import (
     execute_or_exit,
     print_next_steps,
 )
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
+from pyarch.errors import PyArchError
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
-from pyarch.generators.integration.redis import REDIS_IMAGE, REDIS_INTEGRATION_NAME
-from pyarch.generators.integration.registry import INTEGRATIONS
+from pyarch.generators.integration.redis import (
+    DEFAULT_COMPOSE_API_SERVICE,
+    REDIS_IMAGE,
+    REDIS_INTEGRATION_NAME,
+)
+from pyarch.generators.integration.registry import INTEGRATIONS, get_integration
 from pyarch.services.add_integration import add_integration
 from pyarch.services.create_project import PROJECT_NAME_PATTERN, create_project
 
@@ -25,6 +35,12 @@ app = typer.Typer(no_args_is_help=True)
 DEFAULT_PATHS = ProjectPaths()
 DEFAULT_ACCESS = DatabaseAccess.ASYNC
 DEFAULT_ENGINE = DatabaseEngine.POSTGRES
+DEFAULT_ARCHITECTURE = Architecture.LAYERED
+
+ARCHITECTURE_HINTS = {
+    Architecture.LAYERED: "one package per layer: models/, services/, api/",
+    Architecture.MODULAR: "one package per feature: book/models.py, book/router.py",
+}
 
 DATABASE_HINTS = {
     DatabaseEngine.POSTGRES: "Docker Compose stack: API + Postgres",
@@ -41,6 +57,15 @@ def init_project(
     project_name: Annotated[
         str | None,
         typer.Argument(help="New project directory name."),
+    ] = None,
+    architecture: Annotated[
+        Architecture | None,
+        typer.Option(
+            "--architecture",
+            "-A",
+            help="Code layout: layered or modular (default: layered).",
+            case_sensitive=False,
+        ),
     ] = None,
     database: Annotated[
         DatabaseEngine | None,
@@ -117,6 +142,18 @@ def init_project(
             abort("Missing project name: run `pyarch init <name>`")
         name = prompts.text("Project name", validate=validate_project_name)
 
+    if architecture is None:
+        architecture = (
+            prompts.select(
+                "Architecture",
+                [(kind.value, kind) for kind in Architecture],
+                default=DEFAULT_ARCHITECTURE,
+                hints=ARCHITECTURE_HINTS,
+            )
+            if interactive
+            else DEFAULT_ARCHITECTURE
+        )
+
     if database is None:
         database = (
             prompts.select(
@@ -176,14 +213,15 @@ def init_project(
     application = app_dir if app_dir is not None else DEFAULT_PATHS.application
 
     console.print(
-        f"Creating [bold]{name}[/bold] with [cyan]{database.value}[/cyan]"
-        f" ([cyan]{access.value}[/cyan] access)..."
+        f"Creating [bold]{name}[/bold] ([cyan]{architecture.value}[/cyan]) with"
+        f" [cyan]{database.value}[/cyan] ([cyan]{access.value}[/cyan] access)..."
     )
     project_dir = execute_or_exit(
         lambda: create_project(
             name,
             database,
             access=access,
+            architecture=architecture,
             paths=ProjectPaths(
                 application=application,
                 tests=tests_dir if tests_dir is not None else DEFAULT_PATHS.tests,
@@ -205,7 +243,7 @@ def init_project(
     if AUTH_INTEGRATION_NAME in chosen_integrations:
         seed_steps = [
             "Set ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD in .env, then "
-            + auth_seed_step(application, database)
+            + auth_seed_step(application, database, DEFAULT_COMPOSE_API_SERVICE)
         ]
     steps = [f"cd {name}", "pyarch db init"]
     if database is DatabaseEngine.SQLITE:
@@ -226,11 +264,7 @@ def normalize_integrations(requested: list[str] | None) -> list[str]:
     normalized: list[str] = []
     for value in requested or []:
         integration = value.strip().lower().replace("-", "_")
-        if integration not in INTEGRATIONS:
-            abort(
-                f"Unknown integration {value!r}. "
-                f"Available integrations: {', '.join(INTEGRATIONS)}"
-            )
+        execute_or_exit(partial(get_integration, integration))
         if integration not in normalized:
             normalized.append(integration)
     return normalized
@@ -264,7 +298,7 @@ def path_validator(field: str) -> prompts.Validator:
     def validate(value: str) -> str | None:
         try:
             ProjectPaths(**{field: value.strip()})
-        except ValueError as error:
+        except PyArchError as error:
             return str(error)
         return None
 

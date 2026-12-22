@@ -5,13 +5,12 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from pyarch.config.models import (
     DatabaseAccess,
-    DatabaseEngine,
     ProjectManifest,
-    ProjectPaths,
 )
+from pyarch.errors import PyArchError
 from pyarch.generators.common.commands import run_command
+from pyarch.generators.common.compose_edit import insert_service_volume
 from pyarch.generators.common.filesystem import (
-    DEFAULT_PROJECT_PATHS,
     append_text_once,
     create_empty_dir,
     create_module_path,
@@ -20,6 +19,7 @@ from pyarch.generators.common.gitignore import (
     AUTH_GITIGNORE_ENTRIES,
     ensure_gitignore_entries,
 )
+from pyarch.generators.common.naming import pluralize_identifier
 from pyarch.generators.common.renderer import create_file_from_template
 from pyarch.generators.common.source_edit import (
     ROUTER_IMPORTS_MARKER,
@@ -31,17 +31,16 @@ from pyarch.generators.common.source_edit import (
     insert_import,
     insert_statement,
 )
+from pyarch.generators.integration.redis import DEFAULT_COMPOSE_API_SERVICE
 from pyarch.generators.integration.spec import IntegrationSpec
-from pyarch.generators.module.layered import (
-    ensure_layered_project,
-    pluralize_identifier,
-    register_model,
-)
+from pyarch.generators.layouts import Layout, get_layout
+from pyarch.generators.module.generate import ensure_registries, register_model
 
 AUTH_INTEGRATION_NAME = "auth"
 AUTH_TABLE_NAMES = frozenset({"users", "refresh_sessions"})
 AUTH_SETTINGS_FIELD_LINE = "auth_jwt: AuthJWTSettings = AuthJWTSettings()"
 AUTH_ENV_MARKER = "# PyArch auth integration"
+AUTH_CERTS_VOLUME = "./certs:/app/certs:ro"
 AUTH_ENV_BLOCK = f"""
 {AUTH_ENV_MARKER}
 AUTH_JWT__ALGORITHM=RS256
@@ -64,48 +63,46 @@ AUTH_RUNTIME_DEPENDENCIES = (
 )
 
 
-def create_auth_integration(
-    project_dir: Path,
-    database: DatabaseEngine | str,
-    *,
-    access: DatabaseAccess,
-    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
-) -> tuple[Path, ...]:
-    database = DatabaseEngine(database)
+def auth_package_path(layout: Layout) -> Path:
+    """Directory of the auth package in either architecture."""
 
-    app_path = project_dir / paths.application
-    auth_path = app_path / "auth"
-    models_init = app_path / "models" / "__init__.py"
-    main_router = app_path / "api" / "v1" / "router.py"
+    return layout.app_path / "auth"
 
-    core_config = app_path / "core" / "config.py"
 
-    auth_targets = (
-        ("layered/auth/config.py.j2", auth_path / "config.py"),
-        ("layered/auth/dependencies.py.j2", auth_path / "dependencies.py"),
-        ("layered/auth/routes.py.j2", auth_path / "routes.py"),
-        ("layered/auth/schemas.py.j2", auth_path / "schemas.py"),
-        ("layered/auth/seed_admin.py.j2", auth_path / "seed_admin.py"),
-        ("layered/auth/service.py.j2", auth_path / "service.py"),
-        ("layered/auth/tokens.py.j2", auth_path / "tokens.py"),
-        ("layered/auth/utils.py.j2", auth_path / "utils.py"),
-        ("layered/auth/user_model.py.j2", app_path / "models" / "user.py"),
-        (
-            "layered/auth/refresh_session_model.py.j2",
-            app_path / "models" / "refresh_session.py",
-        ),
-        ("layered/auth/test_helpers.py.j2", project_dir / paths.tests / "helpers.py"),
-        (
-            "layered/auth/test_auth.py.j2",
-            project_dir / paths.tests / "test_auth.py",
-        ),
+def auth_targets(layout: Layout) -> tuple[tuple[str, Path], ...]:
+    """Template and output path of every file the auth integration renders."""
+
+    auth_path = auth_package_path(layout)
+    return (
+        ("auth/config.py.j2", auth_path / "config.py"),
+        ("auth/dependencies.py.j2", auth_path / "dependencies.py"),
+        ("auth/routes.py.j2", auth_path / "routes.py"),
+        ("auth/schemas.py.j2", auth_path / "schemas.py"),
+        ("auth/seed_admin.py.j2", auth_path / "seed_admin.py"),
+        ("auth/service.py.j2", auth_path / "service.py"),
+        ("auth/tokens.py.j2", auth_path / "tokens.py"),
+        ("auth/utils.py.j2", auth_path / "utils.py"),
+        ("auth/user_model.py.j2", layout.user_model_file),
+        ("auth/refresh_session_model.py.j2", layout.refresh_session_file),
+        ("auth/test_helpers.py.j2", layout.tests_path / "helpers.py"),
+        ("auth/test_auth.py.j2", layout.tests_path / "test_auth.py"),
     )
 
-    ensure_layered_project(models_init, main_router)
-    if not core_config.is_file():
-        raise FileNotFoundError(f"Required Layered file is missing: {core_config}")
 
-    generated_targets = [path for _, path in auth_targets]
+def create_auth_integration(
+    layout: Layout, *, access: DatabaseAccess
+) -> tuple[Path, ...]:
+    project_dir = layout.project_dir
+    paths = layout.paths
+    auth_path = auth_package_path(layout)
+    core_config = layout.app_path / "core" / "config.py"
+    targets = auth_targets(layout)
+
+    ensure_registries(layout)
+    if not core_config.is_file():
+        raise PyArchError(f"Required project file is missing: {core_config}")
+
+    generated_targets = [path for _, path in targets]
     generated_targets.extend(
         (
             project_dir / "certs" / "private.pem",
@@ -116,7 +113,7 @@ def create_auth_integration(
     existing_targets = [path for path in generated_targets if path.exists()]
     if existing_targets:
         existing = ", ".join(str(path) for path in existing_targets)
-        raise FileExistsError(f"Auth integration files already exist: {existing}")
+        raise PyArchError(f"Auth integration files already exist: {existing}")
 
     install_auth_dependencies(project_dir)
 
@@ -131,22 +128,21 @@ def create_auth_integration(
             app_package=paths.application,
             tests_dir=paths.tests,
             access=access.value,
+            user_model_import=layout.user_model_import,
+            refresh_session_import=layout.refresh_session_import,
         )
-        for template_name, output_path in auth_targets
+        for template_name, output_path in targets
     )
     created_files.append(
         register_auth_settings(core_config, app_package=paths.application)
     )
     created_files.extend(create_auth_key_pair(project_dir / "certs"))
 
-    register_model(models_init, "user", "User", app_package=paths.application)
+    register_model(layout.models_registry, layout.user_model_import, "User")
     register_model(
-        models_init,
-        "refresh_session",
-        "RefreshSession",
-        app_package=paths.application,
+        layout.models_registry, layout.refresh_session_import, "RefreshSession"
     )
-    register_auth_router(main_router, app_package=paths.application)
+    register_auth_router(layout.router_registry, app_package=paths.application)
     created_files.append(append_auth_env(project_dir / ".env.example"))
     env_path = project_dir / ".env"
     if env_path.exists():
@@ -223,37 +219,39 @@ def append_auth_env(env_file: Path) -> Path:
     return env_file
 
 
+def register_auth_compose(compose_file: Path, *, api_service: str) -> Path:
+    """Bind-mount the keys; ``.dockerignore`` keeps them out of the image."""
+
+    try:
+        insert_service_volume(compose_file, api_service, AUTH_CERTS_VOLUME)
+    except PyArchError as error:
+        raise PyArchError(
+            f"{error}. Set `api_service` in the [compose] table of pyarch.toml "
+            "if the API service has a different name."
+        ) from error
+    return compose_file
+
+
 def auth_tracked_files(
     project_dir: Path,
     manifest: ProjectManifest,
 ) -> tuple[Path, ...]:
     """Files the auth integration creates or edits (snapshotted for rollback)."""
 
-    app_path = project_dir / manifest.paths.application
-    auth_path = app_path / "auth"
+    layout = get_layout(manifest.project.architecture, project_dir, manifest.paths)
     certs_path = project_dir / "certs"
     return (
-        auth_path / "__init__.py",
-        auth_path / "config.py",
-        auth_path / "dependencies.py",
-        auth_path / "routes.py",
-        auth_path / "schemas.py",
-        auth_path / "seed_admin.py",
-        auth_path / "service.py",
-        auth_path / "tokens.py",
-        auth_path / "utils.py",
-        app_path / "models" / "user.py",
-        app_path / "models" / "refresh_session.py",
-        project_dir / manifest.paths.tests / "helpers.py",
-        project_dir / manifest.paths.tests / "test_auth.py",
-        app_path / "core" / "config.py",
+        auth_package_path(layout) / "__init__.py",
+        *(path for _, path in auth_targets(layout)),
+        layout.app_path / "core" / "config.py",
         certs_path / "private.pem",
         certs_path / "public.pem",
-        app_path / "models" / "__init__.py",
-        app_path / "api" / "v1" / "router.py",
+        layout.models_registry,
+        layout.router_registry,
         project_dir / ".env.example",
         project_dir / ".env",
         project_dir / ".gitignore",
+        project_dir / "docker-compose.yml",
         project_dir / "pyproject.toml",
         project_dir / "uv.lock",
     )
@@ -265,21 +263,27 @@ def auth_tracked_dirs(
 ) -> tuple[Path, ...]:
     """Directories auth owns and rollback removes when it created them."""
 
-    app_path = project_dir / manifest.paths.application
-    return (app_path / "auth", project_dir / "certs")
+    layout = get_layout(manifest.project.architecture, project_dir, manifest.paths)
+    return (auth_package_path(layout), project_dir / "certs")
 
 
 def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, ...]:
     for module_name in manifest.state.modules:
         if pluralize_identifier(module_name) in AUTH_TABLE_NAMES:
-            raise ValueError(
+            raise PyArchError(
                 f"Auth integration tables conflict with module {module_name!r}"
             )
-    return create_auth_integration(
-        project_dir,
-        manifest.database.engine,
-        access=manifest.database.access,
-        paths=manifest.paths,
+    layout = get_layout(manifest.project.architecture, project_dir, manifest.paths)
+    created_files = create_auth_integration(layout, access=manifest.database.access)
+    compose_file = project_dir / "docker-compose.yml"
+    if not compose_file.is_file():
+        return created_files
+    return (
+        *created_files,
+        register_auth_compose(
+            compose_file,
+            api_service=manifest.compose.api or DEFAULT_COMPOSE_API_SERVICE,
+        ),
     )
 
 

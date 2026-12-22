@@ -16,9 +16,9 @@ from pyarch.cli.common import (
 )
 from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine
+from pyarch.generators.common.naming import url_segment
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
-from pyarch.generators.module.layered import url_segment
 from pyarch.services.create_module import create_module
 
 app = typer.Typer(no_args_is_help=True)

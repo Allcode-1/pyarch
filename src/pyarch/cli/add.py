@@ -17,7 +17,11 @@ from pyarch.cli.common import (
 from pyarch.config.manifest import find_project_root, load_manifest
 from pyarch.config.models import DatabaseEngine, ProjectManifest
 from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME
-from pyarch.generators.integration.redis import REDIS_IMAGE, REDIS_INTEGRATION_NAME
+from pyarch.generators.integration.redis import (
+    DEFAULT_COMPOSE_API_SERVICE,
+    REDIS_IMAGE,
+    REDIS_INTEGRATION_NAME,
+)
 from pyarch.generators.integration.registry import INTEGRATIONS
 from pyarch.services.add_integration import add_integration
 from pyarch.services.enable_cache import enable_cache
@@ -122,7 +126,11 @@ def integration_next_steps(project_root: Path, integration_name: str) -> list[st
         return [
             'pyarch db upgrade -m "add auth"',
             "Set ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD in .env, then "
-            + auth_seed_step(manifest.paths.application, manifest.database.engine),
+            + auth_seed_step(
+                manifest.paths.application,
+                manifest.database.engine,
+                manifest.compose.api or DEFAULT_COMPOSE_API_SERVICE,
+            ),
         ]
 
     if normalized == REDIS_INTEGRATION_NAME:
@@ -139,12 +147,12 @@ def integration_next_steps(project_root: Path, integration_name: str) -> list[st
     return []
 
 
-def auth_seed_step(app_package: str, database: DatabaseEngine) -> str:
+def auth_seed_step(app_package: str, database: DatabaseEngine, api_service: str) -> str:
     """Command that creates the first admin user of the auth integration."""
 
     module = f"{app_package}.auth.seed_admin"
     if database is DatabaseEngine.POSTGRES:
-        return f"docker compose exec api python -m {module}"
+        return f"docker compose exec {api_service} python -m {module}"
     return f"uv run python -m {module}"
 
 
@@ -152,6 +160,7 @@ def restart_step(manifest: ProjectManifest) -> str:
     """How to restart the application of this project after a code change."""
 
     if manifest.database.engine is DatabaseEngine.POSTGRES:
-        return "docker compose up -d --build api"
+        api_service = manifest.compose.api or DEFAULT_COMPOSE_API_SERVICE
+        return f"docker compose up -d --build {api_service}"
     app_package = manifest.paths.application
     return f"Restart the app (uv run uvicorn {app_package}.main:app --reload)"

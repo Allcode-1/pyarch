@@ -3,7 +3,8 @@
 ## `pyarch init`
 
 ```bash
-pyarch init [<name>] [--database postgres|sqlite] [--access sync|async] \
+pyarch init [<name>] [--architecture layered|modular] \
+  [--database postgres|sqlite] [--access sync|async] \
   [--integration auth] [--integration redis] [--yes]
 ```
 
@@ -11,16 +12,18 @@ In an interactive terminal `pyarch init` asks only for what the flags did not
 set:
 
 1. project name;
-2. database (PostgreSQL by default);
-3. database access mode: `sync` or `async` (async by default);
-4. integrations to add: auth, redis;
-5. optionally, custom application, tests and migrations directories.
+2. architecture: `layered` or `modular` (layered by default, see
+   [Generated Project](generated-project.md#architectures));
+3. database (PostgreSQL by default);
+4. database access mode: `sync` or `async` (async by default);
+5. integrations to add: auth, redis;
+6. optionally, custom application, tests and migrations directories.
 
-`--access` (`-a`), `--integration` (`-i`, repeatable) and `--yes` (`-y`) answer
-the corresponding questions up front. With `-y`, or when the terminal is not
-interactive (CI, pipes), nothing is asked and unset options take their
-defaults: PostgreSQL, async, no integrations, default paths. A missing project
-name is still an error in that case.
+`--architecture` (`-A`), `--access` (`-a`), `--integration` (`-i`, repeatable)
+and `--yes` (`-y`) answer the corresponding questions up front. With `-y`, or
+when the terminal is not interactive (CI, pipes), nothing is asked and unset
+options take their defaults: layered, PostgreSQL, async, no integrations,
+default paths. A missing project name is still an error in that case.
 
 Other commands prompt the same way for missing choices:
 

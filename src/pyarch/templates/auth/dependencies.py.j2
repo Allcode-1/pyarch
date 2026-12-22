@@ -10,9 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.auth import utils as auth_utils
-from {{ app_package }}.db.session import get_db
-from {{ app_package }}.models.user import User, UserRole
+{% for line in [
+    "from " ~ app_package ~ ".auth import utils as auth_utils",
+    "from " ~ app_package ~ ".db.session import get_db",
+    "from " ~ user_model_import ~ " import User, UserRole",
+] | sort %}
+{{ line }}
+{% endfor %}
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 

@@ -30,6 +30,8 @@ that already has your code in it.
   sync on request.
 - **Full CRUD modules.** Model, schemas, repository, service, routes and tests,
   wired into the app automatically.
+- **Layered or modular.** Group code by layer (`models/`, `services/`, ...) or
+  as a modular monolith with one package per feature (`app/book/`).
 - **Integrations on demand.** JWT auth with protected routes, Redis with
   cache-aside reads.
 - **Safe to run on a live project.** Preview changes with `--dry-run --diff`;
@@ -53,13 +55,14 @@ pyarch db init              # create and apply the initial migration
 docker compose up -d
 ```
 
-`pyarch init` asks only for what the flags did not set: project name, database,
-access mode (`sync` or `async`, async by default), integrations (auth, redis)
-and optional custom paths. Pass everything as flags, or `-y` / `--yes`, to skip
+`pyarch init` asks only for what the flags did not set: project name,
+architecture (`layered` or `modular`, layered by default), database, access
+mode (`sync` or `async`, async by default), integrations (auth, redis) and
+optional custom paths. Pass everything as flags, or `-y` / `--yes`, to skip
 the questions; a non-interactive terminal uses the defaults as well:
 
 ```bash
-pyarch init my_project --database sqlite --access sync -i auth -i redis -y
+pyarch init my_project -A modular --database sqlite --access sync -i auth -i redis -y
 ```
 
 `pyarch --version` prints the installed version.
@@ -82,7 +85,7 @@ pyarch db upgrade -m "add books, book stores, orders, authors"
 
 | Command | Description |
 | --- | --- |
-| `pyarch init [<name>]` | Create a project (`--database`, `--access`, `--integration`, `--yes`; prompts for what is missing) |
+| `pyarch init [<name>]` | Create a project (`--architecture`, `--database`, `--access`, `--integration`, `--yes`; prompts for what is missing) |
 | `pyarch generate module [<name>]` | Add a CRUD module (`--protected\|--public`, `--cache\|--no-cache`; prompts for what is missing) |
 | `pyarch add integration [<auth\|redis>]` | Add an integration (shows a picker when omitted) |
 | `pyarch add cache <module>` | Enable Redis caching for an existing module |
@@ -99,7 +102,7 @@ for all options.
 
 ## Documentation
 
-- [Generated project](https://github.com/Allcode-1/pyarch/blob/main/docs/generated-project.md): layout, modules, naming, manifest
+- [Generated project](https://github.com/Allcode-1/pyarch/blob/main/docs/generated-project.md): layered and modular layouts, modules, naming, manifest
 - [Configuration](https://github.com/Allcode-1/pyarch/blob/main/docs/configuration.md): settings, `.env`, ports
 - [Integrations](https://github.com/Allcode-1/pyarch/blob/main/docs/integrations.md): auth, Redis and caching
 - [Migrations](https://github.com/Allcode-1/pyarch/blob/main/docs/migrations.md): `pyarch db` and Docker Compose

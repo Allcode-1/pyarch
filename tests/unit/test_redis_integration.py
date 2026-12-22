@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.models import DatabaseAccess, ProjectPaths
+from pyarch.errors import PyArchError
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import redis
 
@@ -20,7 +21,7 @@ def make_project(
     app_path = root / PATHS.application
     (app_path / "core").mkdir(parents=True)
     (app_path / "core" / "config.py").write_text(
-        render_template("layered/config.py.j2"), encoding="utf-8"
+        render_template("app/config.py.j2"), encoding="utf-8"
     )
     (root / PATHS.tests).mkdir()
     (root / PATHS.tests / "conftest.py").write_text(
@@ -32,7 +33,7 @@ def make_project(
         encoding="utf-8",
     )
     env_example = render_template(
-        "layered/env.example.j2", database="postgres", access=access.value
+        "app/env.example.j2", database="postgres", access=access.value
     )
     (root / ".env.example").write_text(env_example, encoding="utf-8")
     if with_env:
@@ -118,7 +119,7 @@ def test_redis_integration_rejects_existing_files_before_installing(
     )
     commands.clear()
 
-    with pytest.raises(FileExistsError, match="Redis integration files already exist"):
+    with pytest.raises(PyArchError, match="Redis integration files already exist"):
         redis.create_redis_integration(
             tmp_path, project_name="demo", access=DatabaseAccess.SYNC, paths=PATHS
         )
@@ -131,7 +132,7 @@ def test_redis_integration_reports_unknown_compose_api_service(
 ) -> None:
     make_project(tmp_path, with_compose=True)
 
-    with pytest.raises(ValueError, match=r"\[compose\]"):
+    with pytest.raises(PyArchError, match=r"\[compose\]"):
         redis.create_redis_integration(
             tmp_path,
             project_name="demo",

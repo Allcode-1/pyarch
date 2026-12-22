@@ -6,6 +6,7 @@ from pyarch.config.manifest import (
     load_manifest,
     save_manifest,
 )
+from pyarch.errors import PyArchError
 from pyarch.generators.common.filesystem import rollback_file_changes
 from pyarch.generators.integration.registry import get_integration
 
@@ -19,10 +20,10 @@ def add_integration(
     normalized_name = integration_name.strip().lower().replace("-", "_")
 
     if not normalized_name:
-        raise ValueError("Integration name cannot be empty")
+        raise PyArchError("Integration name cannot be empty")
 
     if normalized_name in manifest.state.integrations:
-        raise FileExistsError(f"Integration {normalized_name!r} is already registered")
+        raise PyArchError(f"Integration {normalized_name!r} is already registered")
 
     spec = get_integration(normalized_name)
 

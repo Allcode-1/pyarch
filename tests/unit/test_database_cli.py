@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 from pyarch.cli import db
 from pyarch.cli.app import app
 from pyarch.config.models import DatabaseEngine
+from pyarch.errors import PyArchError
 from pyarch.services.database import DatabaseResult
 
 runner = CliRunner()
@@ -126,7 +127,7 @@ def test_db_init_reports_docker_error_without_traceback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail() -> DatabaseResult:
-        raise ValueError(
+        raise PyArchError(
             "Docker is not installed or not on PATH; install Docker Desktop "
             "(or Docker Engine) to run database commands"
         )

@@ -10,20 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.core.errors import AppError
+{% set first_party = [
+    "from " ~ app_package ~ ".core.errors import AppError",
+    "from " ~ imports.model ~ " import " ~ model_name,
+    "from " ~ imports.repository ~ " import (\n    " ~ model_name ~ "Repository,\n)",
+    "from " ~ imports.schema ~ " import (\n    " ~ model_name ~ "Create,\n    " ~ model_name ~ "Page,\n    " ~ model_name ~ "Read,\n    " ~ model_name ~ "Update,\n)",
+] %}
 {% if cached %}
-from {{ app_package }}.infra.redis.cache import Cache, cache_key
+{% set first_party = first_party + ["from " ~ app_package ~ ".infra.redis.cache import Cache, cache_key"] %}
 {% endif %}
-from {{ app_package }}.models.{{ module_name }} import {{ model_name }}
-from {{ app_package }}.repositories.{{ module_name }} import (
-    {{ model_name }}Repository,
-)
-from {{ app_package }}.schemas.{{ module_name }} import (
-    {{ model_name }}Create,
-    {{ model_name }}Page,
-    {{ model_name }}Read,
-    {{ model_name }}Update,
-)
+{# Order follows ruff isort: import paths depend on the architecture. #}
+{% for line in first_party | sort %}
+{{ line }}
+{% endfor %}
 {% if cached %}
 
 CACHE_NAMESPACE = "{{ module_name }}"

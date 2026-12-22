@@ -1,13 +1,19 @@
 import shutil
 from pathlib import Path
 
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
     create_module_path,
 )
 from pyarch.generators.common.renderer import create_file_from_template
+from pyarch.generators.layouts import Layout, get_layout
 
 COMMON_RUNTIME_DEPENDENCIES = (
     "fastapi",
@@ -37,21 +43,23 @@ COMMON_DEV_DEPENDENCIES = (
 )
 
 
-def create_layered_project(
+def create_app_skeleton(
     project_dir: Path,
     database: DatabaseEngine,
     *,
     access: DatabaseAccess,
+    architecture: Architecture = Architecture.LAYERED,
     paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
 ) -> Path:
+    layout = get_layout(architecture, project_dir, paths)
     install_dependencies(project_dir, database, access)
 
     generated_main = project_dir / "main.py"
     if generated_main.exists():
         generated_main.unlink()
 
-    app_path = create_module_path(project_dir / paths.application)
-    create_layered_arch(app_path, paths=paths)
+    app_path = create_module_path(layout.app_path)
+    create_app_structure(layout)
     create_database_setup(project_dir, app_path, database, access, paths=paths)
     create_test_setup(project_dir, access, paths=paths)
 
@@ -74,61 +82,25 @@ def install_dependencies(
     run_command("uv", "add", "--dev", *COMMON_DEV_DEPENDENCIES, cwd=project_dir)
 
 
-def create_layered_arch(
-    app_path: Path,
-    *,
-    paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
-) -> None:
-    """Create packages and shared files for a Layered application."""
+def create_app_structure(layout: Layout) -> None:
+    """Create the packages and layout-dependent files of the application."""
 
     create_file_from_template(
         template_name="project/base/main.py.j2",
-        output_path=app_path / "main.py",
-        app_package=paths.application,
+        output_path=layout.app_path / "main.py",
+        app_package=layout.app_package,
+        router_registry_import=layout.router_registry_import,
     )
 
-    base_layers = (
-        "core",
-        "db",
-        "models",
-        "schemas",
-        "api",
-        "services",
-        "repositories",
-        "dependencies",
-    )
+    for package_dir in layout.package_dirs():
+        create_module_path(package_dir)
 
-    for layer in base_layers:
-        create_module_path(app_path / layer)
-
-    create_module_path(app_path / "api" / "v1")
-
-    create_file_from_template(
-        template_name="layered/router.py.j2",
-        output_path=app_path / "api" / "v1" / "router.py",
-    )
-
-    create_file_from_template(
-        template_name="layered/errors.py.j2",
-        output_path=app_path / "core" / "errors.py",
-    )
-
-    create_file_from_template(
-        template_name="layered/exception_handlers.py.j2",
-        output_path=app_path / "core" / "exception_handlers.py",
-        app_package=paths.application,
-    )
-
-    create_file_from_template(
-        template_name="layered/pagination.py.j2",
-        output_path=app_path / "dependencies" / "pagination.py",
-        app_package=paths.application,
-    )
-
-    create_file_from_template(
-        template_name="layered/models_init.py.j2",
-        output_path=app_path / "models" / "__init__.py",
-    )
+    for skeleton_file in layout.skeleton_files():
+        create_file_from_template(
+            template_name=skeleton_file.template,
+            output_path=skeleton_file.path,
+            app_package=layout.app_package,
+        )
 
 
 def create_database_setup(
@@ -141,18 +113,18 @@ def create_database_setup(
 ) -> None:
 
     create_file_from_template(
-        template_name="layered/config.py.j2",
+        template_name="app/config.py.j2",
         output_path=app_path / "core" / "config.py",
     )
     create_file_from_template(
-        template_name="layered/session.py.j2",
+        template_name="app/session.py.j2",
         output_path=app_path / "db" / "session.py",
         database=database.value,
         access=access.value,
         app_package=paths.application,
     )
     create_file_from_template(
-        template_name="layered/env.example.j2",
+        template_name="app/env.example.j2",
         output_path=project_dir / ".env.example",
         database=database.value,
         access=access.value,
@@ -194,7 +166,7 @@ def initialize_alembic(
     run_command("uv", "run", "alembic", "init", migrations_dir, cwd=project_dir)
 
     create_file_from_template(
-        template_name="layered/alembic_env.py.j2",
+        template_name="app/alembic_env.py.j2",
         output_path=project_dir / migrations_dir / "env.py",
         app_package=paths.application,
         access=access.value,

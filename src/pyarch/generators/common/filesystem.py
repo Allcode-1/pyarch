@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from pyarch.config.models import ProjectPaths
+from pyarch.errors import PyArchError
 
 DEFAULT_PROJECT_PATHS = ProjectPaths()
 
@@ -31,8 +32,17 @@ def create_module_path(directory: Path) -> Path:
     return directory
 
 
+def read_utf8(file_path: Path) -> str:
+    """Read ``file_path`` as UTF-8 without translating line endings."""
+
+    try:
+        return file_path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise PyArchError(f"{file_path} is not valid UTF-8 text: {error}") from error
+
+
 def append_text_once(file_path: Path, marker: str, text: str) -> bool:
-    content = file_path.read_text(encoding="utf-8") if file_path.exists() else ""
+    content = read_utf8(file_path).replace("\r\n", "\n") if file_path.exists() else ""
 
     if marker in content:
         return False

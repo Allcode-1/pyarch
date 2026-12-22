@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from pyarch.cli import add as add_module
 from pyarch.cli.app import app
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.config.models import ComposeServices, DatabaseEngine, ProjectPaths
 
 runner = CliRunner()
 
@@ -131,3 +131,31 @@ def test_auth_next_steps_seed_through_docker_for_postgres(tmp_path: Path) -> Non
     assert steps[1].endswith(
         "docker compose exec api python -m backend.auth.seed_admin"
     )
+
+
+def test_add_auth_uses_configured_compose_api_service(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = create_manifest(tmp_path, "demo", DatabaseEngine.POSTGRES)
+    manifest.compose = ComposeServices(api="web")
+    save_manifest(tmp_path, manifest)
+    monkeypatch.chdir(tmp_path)
+    install_fake_add(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["add", "integration", "auth"])
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "docker compose exec web python -m app.auth.seed_admin" in output
+    assert "exec api" not in output
+
+
+def test_restart_step_uses_configured_compose_api_service(tmp_path: Path) -> None:
+    manifest = create_manifest(tmp_path, "demo", DatabaseEngine.POSTGRES)
+    manifest.compose = ComposeServices(api="web")
+
+    assert add_module.restart_step(manifest) == "docker compose up -d --build web"
+
+    manifest.compose = ComposeServices()
+
+    assert add_module.restart_step(manifest) == "docker compose up -d --build api"

@@ -10,12 +10,14 @@ from pyarch.config.models import (
     ProjectManifest,
     ProjectPaths,
 )
+from pyarch.errors import PyArchError
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.integration import auth, redis, registry
 from pyarch.generators.integration.auth import AUTH_SPEC
 from pyarch.generators.integration.redis import REDIS_SPEC
 from pyarch.generators.integration.registry import get_integration
 from pyarch.generators.integration.spec import IntegrationSpec
+from pyarch.generators.layouts import LayeredLayout, Layout
 from pyarch.services.add_integration import add_integration
 
 
@@ -62,11 +64,10 @@ def test_get_integration_unknown_lists_available_names(
         "INTEGRATIONS",
         {"redis": fake_spec("redis"), "auth": fake_spec("auth")},
     )
-    with pytest.raises(NotImplementedError) as error:
+    with pytest.raises(PyArchError) as error:
         get_integration("celery")
     assert str(error.value) == (
-        "Integration 'celery' does not have a generator yet. "
-        "Available integrations: auth, redis"
+        "Unknown integration 'celery'. Available integrations: auth, redis"
     )
 
 
@@ -97,7 +98,7 @@ def test_add_integration_normalizes_name_and_saves_state(
 
 def test_add_integration_rejects_unknown_integration(tmp_path: Path) -> None:
     project_root, _manifest = make_project(tmp_path)
-    with pytest.raises(NotImplementedError, match="Available integrations: auth"):
+    with pytest.raises(PyArchError, match="Available integrations: auth"):
         add_integration("celery", start=project_root)
     assert load_manifest(project_root).state.integrations == []
 
@@ -111,13 +112,13 @@ def test_add_integration_rejects_duplicate(
     save_manifest(project_root, manifest)
 
     monkeypatch.setitem(registry.INTEGRATIONS, "fake", fake_spec("fake"))
-    with pytest.raises(FileExistsError, match="'fake' is already registered"):
+    with pytest.raises(PyArchError, match="'fake' is already registered"):
         add_integration("fake", start=project_root)
 
 
 def test_add_integration_rejects_empty_name(tmp_path: Path) -> None:
     project_root, _manifest = make_project(tmp_path)
-    with pytest.raises(ValueError, match="Integration name cannot be empty"):
+    with pytest.raises(PyArchError, match="Integration name cannot be empty"):
         add_integration("  ", start=project_root)
 
 
@@ -182,24 +183,21 @@ def test_auth_spec_generate_delegates_to_create_auth_integration(
     access: DatabaseAccess,
 ) -> None:
     project_root, manifest = make_project(tmp_path, access=access)
-    calls: list[tuple[Path, DatabaseEngine, DatabaseAccess, ProjectPaths]] = []
+    calls: list[tuple[Layout, DatabaseAccess]] = []
 
-    def fake_create(
-        project_dir: Path,
-        database: DatabaseEngine | str,
-        *,
-        access: DatabaseAccess,
-        paths: ProjectPaths = DEFAULT_PROJECT_PATHS,
-    ) -> tuple[Path, ...]:
-        calls.append((project_dir, DatabaseEngine(database), access, paths))
-        return (project_dir / "made.py",)
+    def fake_create(layout: Layout, *, access: DatabaseAccess) -> tuple[Path, ...]:
+        calls.append((layout, access))
+        return (layout.project_dir / "made.py",)
 
     monkeypatch.setattr(auth, "create_auth_integration", fake_create)
 
     created = AUTH_SPEC.generate(project_root, manifest)
 
     assert created == (project_root / "made.py",)
-    assert calls == [(project_root, DatabaseEngine.SQLITE, access, manifest.paths)]
+    [(layout, called_access)] = calls
+    assert isinstance(layout, LayeredLayout)
+    assert (layout.project_dir, layout.paths) == (project_root, manifest.paths)
+    assert called_access is access
 
 
 @pytest.mark.parametrize("access", [DatabaseAccess.SYNC, DatabaseAccess.ASYNC])

@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from pyarch.config.manifest import create_manifest, load_manifest
+from pyarch.config.manifest import ManifestError, create_manifest, load_manifest
 from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.errors import PyArchError
 from pyarch.generators.common.renderer import render_template
 from pyarch.services.add_integration import add_integration
 from pyarch.services.dry_run import ChangeKind, dry_run
@@ -24,7 +25,7 @@ def make_project(root: Path, access: DatabaseAccess = DatabaseAccess.SYNC) -> No
     app_path = root / PATHS.application
     (app_path / "core").mkdir(parents=True)
     (app_path / "core" / "config.py").write_text(
-        render_template("layered/config.py.j2"), encoding="utf-8"
+        render_template("app/config.py.j2"), encoding="utf-8"
     )
     (root / PATHS.tests).mkdir()
     (root / PATHS.tests / "conftest.py").write_text(
@@ -36,7 +37,7 @@ def make_project(root: Path, access: DatabaseAccess = DatabaseAccess.SYNC) -> No
         encoding="utf-8",
     )
     env_example = render_template(
-        "layered/env.example.j2", database="postgres", access=access.value
+        "app/env.example.j2", database="postgres", access=access.value
     )
     (root / ".env.example").write_text(env_example, encoding="utf-8")
     (root / ".env").write_text(env_example, encoding="utf-8")
@@ -95,7 +96,7 @@ def test_dry_run_reports_real_project_paths_in_errors(tmp_path: Path) -> None:
     existing.parent.mkdir(parents=True)
     existing.write_text("", encoding="utf-8")
 
-    with pytest.raises(FileExistsError) as error:
+    with pytest.raises(PyArchError) as error:
         dry_run(lambda root: add_integration("redis", start=root), tmp_path)
 
     message = str(error.value)
@@ -121,3 +122,24 @@ def test_dry_run_async_project_reads_access_from_manifest(tmp_path: Path) -> Non
     diff = cache_change.unified_diff()
     assert diff is not None
     assert "redis.asyncio" in diff
+
+
+@pytest.mark.parametrize(
+    "error_type", [PermissionError, ManifestError], ids=lambda cls: cls.__name__
+)
+def test_dry_run_translates_error_subclasses_and_keeps_notes(
+    tmp_path: Path, error_type: type[Exception]
+) -> None:
+    make_project(tmp_path)
+
+    def fail(root: Path) -> None:
+        error = error_type(f"cannot write {root / 'file.txt'}")
+        error.add_note(f"checked {root}")
+        raise error
+
+    with pytest.raises(error_type) as error:
+        dry_run(fail, tmp_path)
+
+    real_root = str(tmp_path.resolve())
+    assert str(error.value) == f"cannot write {Path(real_root, 'file.txt')}"
+    assert error.value.__notes__ == [f"checked {real_root}"]

@@ -1,3 +1,4 @@
+from pyarch.errors import PyArchError
 from pyarch.generators.integration.auth import AUTH_SPEC
 from pyarch.generators.integration.redis import REDIS_SPEC
 from pyarch.generators.integration.spec import IntegrationSpec
@@ -16,7 +17,6 @@ def get_integration(name: str) -> IntegrationSpec:
         return INTEGRATIONS[name]
     except KeyError:
         available = ", ".join(sorted(INTEGRATIONS)) or "none"
-        raise NotImplementedError(
-            f"Integration {name!r} does not have a generator yet. "
-            f"Available integrations: {available}"
+        raise PyArchError(
+            f"Unknown integration {name!r}. Available integrations: {available}"
         ) from None

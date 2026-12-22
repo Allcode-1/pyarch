@@ -11,6 +11,6 @@ ignore = ["B008"]
 known-third-party = ["alembic"]
 
 [lint.per-file-ignores]
-"{{ app_package }}/api/v1/router.py" = ["I001"]
-"{{ app_package }}/models/__init__.py" = ["I001", "RUF022"]
+"{{ router_registry }}" = ["I001"]
+"{{ models_registry }}" = ["I001", "RUF022"]
 "{{ app_package }}/core/config.py" = ["I001"]

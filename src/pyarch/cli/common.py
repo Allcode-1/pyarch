@@ -8,6 +8,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
+from pyarch.errors import PyArchError
 from pyarch.services.dry_run import ChangeKind, DryRunReport, dry_run
 
 console = Console()
@@ -81,12 +82,7 @@ def execute_or_exit[ResultT](
             return action()
         with console.status(status):
             return action()
-    except (
-        OSError,
-        NotImplementedError,
-        subprocess.CalledProcessError,
-        ValueError,
-    ) as error:
+    except (PyArchError, OSError, subprocess.CalledProcessError) as error:
         abort("\n".join((str(error), *getattr(error, "__notes__", ()))))
 
 

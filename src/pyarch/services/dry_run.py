@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from pyarch.config.manifest import find_project_root
+from pyarch.errors import PyArchError
 from pyarch.generators.common.commands import record_commands
 
 IGNORED_NAMES = frozenset(
@@ -22,12 +23,7 @@ IGNORED_NAMES = frozenset(
         ".ruff_cache",
     }
 )
-TRANSLATED_ERRORS = (
-    FileExistsError,
-    FileNotFoundError,
-    NotImplementedError,
-    ValueError,
-)
+TRANSLATED_ERRORS = (PyArchError, OSError)
 
 
 class ChangeKind(StrEnum):
@@ -84,10 +80,11 @@ def dry_run(
             with record_commands() as commands:
                 action(sandbox)
         except TRANSLATED_ERRORS as error:
-            if type(error) not in TRANSLATED_ERRORS:
-                raise
-            message = str(error).replace(str(sandbox), str(project_root))
-            raise type(error)(message) from None
+            sandbox_path, real_path = str(sandbox), str(project_root)
+            translated = type(error)(str(error).replace(sandbox_path, real_path))
+            for note in getattr(error, "__notes__", ()):
+                translated.add_note(note.replace(sandbox_path, real_path))
+            raise translated from None
 
         changes = _diff_trees(_snapshot(project_root), _snapshot(sandbox))
 

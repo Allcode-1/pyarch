@@ -15,11 +15,15 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.auth import utils as auth_utils
-from {{ app_package }}.auth.schemas import TokenPair, UserCreate
-from {{ app_package }}.auth.tokens import create_access_token, create_refresh_token
-from {{ app_package }}.models.refresh_session import RefreshSession
-from {{ app_package }}.models.user import User, UserRole
+{% for line in [
+    "from " ~ app_package ~ ".auth import utils as auth_utils",
+    "from " ~ app_package ~ ".auth.schemas import TokenPair, UserCreate",
+    "from " ~ app_package ~ ".auth.tokens import create_access_token, create_refresh_token",
+    "from " ~ refresh_session_import ~ " import RefreshSession",
+    "from " ~ user_model_import ~ " import User, UserRole",
+] | sort %}
+{{ line }}
+{% endfor %}
 
 
 def invalid_token_error() -> HTTPException:

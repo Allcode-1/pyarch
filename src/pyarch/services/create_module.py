@@ -1,16 +1,22 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
-from pyarch.config.models import Architecture
+from pyarch.config.manifest import (
+    MANIFEST_NAME,
+    find_project_root,
+    load_manifest,
+    save_manifest,
+)
+from pyarch.errors import PyArchError
 from pyarch.generators.common.filesystem import rollback_file_changes
-from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME, AUTH_TABLE_NAMES
-from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
-from pyarch.generators.module.layered import (
-    create_layered_module,
+from pyarch.generators.common.naming import (
     normalize_module_name,
     pluralize_identifier,
 )
+from pyarch.generators.integration.auth import AUTH_INTEGRATION_NAME, AUTH_TABLE_NAMES
+from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
+from pyarch.generators.layouts import get_layout
+from pyarch.generators.module.generate import create_module_files
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,23 +38,25 @@ def create_module(
     project_root = find_project_root(start)
     manifest = load_manifest(project_root)
     normalized_name = normalize_module_name(module_name)
+    layout = get_layout(manifest.project.architecture, project_root, manifest.paths)
 
-    if normalized_name in manifest.state.modules:
-        raise FileExistsError(f"Module {normalized_name!r} is already registered")
-
-    if manifest.project.architecture is not Architecture.LAYERED:
-        raise ValueError(
-            f"Unsupported architecture: {manifest.project.architecture.value}"
+    if normalized_name in layout.reserved_module_names:
+        raise PyArchError(
+            f"Module name {normalized_name!r} is reserved by the "
+            f"{manifest.project.architecture.value} architecture; choose another name"
         )
 
+    if normalized_name in manifest.state.modules:
+        raise PyArchError(f"Module {normalized_name!r} is already registered")
+
     if protected and AUTH_INTEGRATION_NAME not in manifest.state.integrations:
-        raise ValueError(
+        raise PyArchError(
             "Protected module requires auth integration. "
             "Run `pyarch add integration auth` first."
         )
 
     if cached and REDIS_INTEGRATION_NAME not in manifest.state.integrations:
-        raise ValueError(
+        raise PyArchError(
             "Cached module requires redis integration. "
             "Run `pyarch add integration redis` first."
         )
@@ -59,28 +67,23 @@ def create_module(
         auth_enabled=AUTH_INTEGRATION_NAME in manifest.state.integrations,
     )
 
-    app_path = project_root / manifest.paths.application
+    module_files = layout.module_files(normalized_name)
+    module_packages = layout.module_packages(normalized_name)
     tracked_files = (
-        app_path / "models" / f"{normalized_name}.py",
-        app_path / "schemas" / f"{normalized_name}.py",
-        app_path / "repositories" / f"{normalized_name}.py",
-        app_path / "services" / f"{normalized_name}.py",
-        app_path / "api" / "v1" / f"{normalized_name}.py",
-        project_root / manifest.paths.tests / f"test_{normalized_name}.py",
-        app_path / "models" / "__init__.py",
-        app_path / "api" / "v1" / "router.py",
-        project_root / "pyarch.toml",
+        *module_files.by_role().values(),
+        *(package / "__init__.py" for package in module_packages),
+        layout.models_registry,
+        layout.router_registry,
+        project_root / MANIFEST_NAME,
     )
 
-    with rollback_file_changes(tracked_files):
-        created_files = create_layered_module(
-            project_root,
+    with rollback_file_changes(tracked_files, module_packages):
+        created_files = create_module_files(
+            layout,
             normalized_name,
-            manifest.database.engine,
             access=manifest.database.access,
             protected=protected,
             cached=cached,
-            paths=manifest.paths,
         )
         manifest.state.modules.append(normalized_name)
         if protected:
@@ -108,13 +111,13 @@ def ensure_unique_table_name(
     table_name = pluralize_identifier(module_name)
     for existing in existing_modules:
         if pluralize_identifier(existing) == table_name:
-            raise ValueError(
+            raise PyArchError(
                 f"Module {module_name!r} would reuse table and URL "
                 f"{table_name!r} of module {existing!r}"
             )
 
     if auth_enabled and table_name in AUTH_TABLE_NAMES:
-        raise ValueError(
+        raise PyArchError(
             f"Module {module_name!r} would reuse table {table_name!r} "
             "of the auth integration"
         )

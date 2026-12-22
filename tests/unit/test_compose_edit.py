@@ -2,12 +2,14 @@ from pathlib import Path
 
 import pytest
 
+from pyarch.errors import PyArchError
 from pyarch.generators.common.compose_edit import (
     COMPOSE_API_ENVIRONMENT_MARKER,
     COMPOSE_SERVICES_MARKER,
     insert_compose_service,
     insert_service_dependency,
     insert_service_environment,
+    insert_service_volume,
 )
 from pyarch.generators.common.renderer import render_template
 
@@ -166,7 +168,7 @@ def test_insert_compose_service_is_idempotent(compose_file: Path) -> None:
 def test_insert_compose_service_without_services_key_raises(tmp_path: Path) -> None:
     path = _written(tmp_path, NO_SERVICES_COMPOSE)
 
-    with pytest.raises(ValueError, match="No top-level 'services:' mapping"):
+    with pytest.raises(PyArchError, match="No top-level 'services:' mapping"):
         insert_compose_service(path, "redis", REDIS_BODY)
 
     assert path.read_text(encoding="utf-8") == NO_SERVICES_COMPOSE
@@ -306,7 +308,7 @@ def test_insert_service_environment_appends_list_form(tmp_path: Path) -> None:
 def test_insert_service_environment_without_service_raises(compose_file: Path) -> None:
     before = compose_file.read_bytes()
 
-    with pytest.raises(ValueError, match="'worker' was not found"):
+    with pytest.raises(PyArchError, match="'worker' was not found"):
         insert_service_environment(compose_file, "worker", "REDIS_URL", "redis://x")
 
     assert compose_file.read_bytes() == before
@@ -315,7 +317,7 @@ def test_insert_service_environment_without_service_raises(compose_file: Path) -
 def test_insert_service_environment_without_services_key_raises(tmp_path: Path) -> None:
     path = _written(tmp_path, NO_SERVICES_COMPOSE)
 
-    with pytest.raises(ValueError, match="No top-level 'services:' mapping"):
+    with pytest.raises(PyArchError, match="No top-level 'services:' mapping"):
         insert_service_environment(path, "api", "REDIS_URL", "redis://x")
 
     assert path.read_text(encoding="utf-8") == NO_SERVICES_COMPOSE
@@ -395,7 +397,131 @@ def test_insert_service_dependency_rejects_inline_form(tmp_path: Path) -> None:
     text = "services:\n  api:\n    depends_on: [db]\n"
     path = _written(tmp_path, text)
 
-    with pytest.raises(ValueError, match="Inline 'depends_on:'"):
+    with pytest.raises(PyArchError, match="Inline 'depends_on:'"):
         insert_service_dependency(path, "api", "redis")
 
     assert path.read_text(encoding="utf-8") == text
+
+
+def test_insert_service_environment_edits_key_with_trailing_comment(
+    tmp_path: Path,
+) -> None:
+    path = _written(
+        tmp_path,
+        "services:\n  api:\n    environment:  # runtime settings\n"
+        "      A: b\n    ports:\n      - 1:1\n",
+    )
+
+    assert insert_service_environment(path, "api", "REDIS_URL", "redis://x") is True
+    assert insert_service_environment(path, "api", "REDIS_URL", "redis://x") is False
+
+    after = path.read_text(encoding="utf-8")
+    assert after.count("environment:") == 1
+    assert after == (
+        "services:\n  api:\n    environment:  # runtime settings\n"
+        "      A: b\n      REDIS_URL: redis://x\n    ports:\n      - 1:1\n"
+    )
+
+
+def test_insert_service_environment_into_empty_block_with_comment(
+    tmp_path: Path,
+) -> None:
+    path = _written(tmp_path, "services:\n  api:\n    environment:  # none yet\n")
+
+    assert insert_service_environment(path, "api", "A", "b") is True
+
+    assert path.read_text(encoding="utf-8") == (
+        "services:\n  api:\n    environment:  # none yet\n      A: b\n"
+    )
+
+
+@pytest.mark.parametrize("inline", ["{A: b}", "[A=b]", "*shared"])
+def test_insert_service_environment_rejects_inline_form(
+    tmp_path: Path, inline: str
+) -> None:
+    text = f"services:\n  api:\n    environment: {inline}\n"
+    path = _written(tmp_path, text)
+
+    with pytest.raises(PyArchError, match="Inline 'environment:'"):
+        insert_service_environment(path, "api", "REDIS_URL", "redis://x")
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_insert_service_volume_creates_missing_block(compose_file: Path) -> None:
+    assert insert_service_volume(compose_file, "api", "./certs:/app/certs:ro") is True
+
+    after = compose_file.read_text(encoding="utf-8")
+    api = after.split("  api:\n")[1]
+    assert ("    volumes:\n      - ./certs:/app/certs:ro\n") in api
+    assert "./certs" not in after.split("  api:\n")[0]
+    assert "volumes:\n  postgres_data:" in after
+
+
+def test_insert_service_volume_is_idempotent(compose_file: Path) -> None:
+    insert_service_volume(compose_file, "api", "./certs:/app/certs:ro")
+    before = compose_file.read_text(encoding="utf-8")
+
+    assert insert_service_volume(compose_file, "api", "./certs:/app/certs:ro") is False
+    assert compose_file.read_text(encoding="utf-8") == before
+    assert before.count("./certs:/app/certs:ro") == 1
+
+
+def test_insert_service_volume_appends_to_existing_list(tmp_path: Path) -> None:
+    path = _written(
+        tmp_path,
+        "services:\n  api:\n    volumes:  # data\n"
+        '      - "./data:/data"\n    ports:\n      - 1:1\n',
+    )
+
+    assert insert_service_volume(path, "api", "./certs:/app/certs:ro") is True
+    assert insert_service_volume(path, "api", "./data:/data") is False
+
+    assert path.read_text(encoding="utf-8") == (
+        "services:\n  api:\n    volumes:  # data\n"
+        '      - "./data:/data"\n      - ./certs:/app/certs:ro\n'
+        "    ports:\n      - 1:1\n"
+    )
+
+
+def test_insert_service_volume_appends_to_indentless_list(tmp_path: Path) -> None:
+    path = _written(
+        tmp_path,
+        "services:\n  api:\n    volumes:\n    - ./data:/data\n    ports:\n    - 1:1\n",
+    )
+
+    assert insert_service_volume(path, "api", "./certs:/app/certs:ro") is True
+    assert insert_service_volume(path, "api", "./data:/data") is False
+    assert insert_service_volume(path, "api", "./certs:/app/certs:ro") is False
+
+    assert path.read_text(encoding="utf-8") == (
+        "services:\n  api:\n    volumes:\n    - ./data:/data\n"
+        "    - ./certs:/app/certs:ro\n    ports:\n    - 1:1\n"
+    )
+
+
+def test_compose_edit_rejects_non_utf8_file(tmp_path: Path) -> None:
+    path = tmp_path / "docker-compose.yml"
+    path.write_bytes("services:\n  api:\n    # привет\n".encode("cp1251"))
+
+    with pytest.raises(PyArchError, match="is not valid UTF-8 text"):
+        insert_service_volume(path, "api", "./certs:/app/certs:ro")
+
+
+def test_insert_service_volume_rejects_inline_form(tmp_path: Path) -> None:
+    text = "services:\n  api:\n    volumes: [./data:/data]\n"
+    path = _written(tmp_path, text)
+
+    with pytest.raises(PyArchError, match="Inline 'volumes:'"):
+        insert_service_volume(path, "api", "./certs:/app/certs:ro")
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_insert_service_volume_without_service_raises(compose_file: Path) -> None:
+    before = compose_file.read_bytes()
+
+    with pytest.raises(PyArchError, match="'worker' was not found"):
+        insert_service_volume(compose_file, "worker", "./certs:/app/certs:ro")
+
+    assert compose_file.read_bytes() == before

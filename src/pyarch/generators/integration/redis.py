@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from pyarch.config.models import DatabaseAccess, ProjectManifest, ProjectPaths
+from pyarch.errors import PyArchError
 from pyarch.generators.common.commands import run_command
 from pyarch.generators.common.compose_edit import (
     insert_compose_service,
@@ -130,16 +131,16 @@ def create_redis_integration(
 
     for required in (core_config, conftest):
         if not required.is_file():
-            raise FileNotFoundError(f"Required Layered file is missing: {required}")
+            raise PyArchError(f"Required project file is missing: {required}")
 
     targets = (
-        ("layered/infra/redis/config.py.j2", redis_path / "config.py"),
-        ("layered/infra/redis/cache.py.j2", redis_path / "cache.py"),
+        ("redis/config.py.j2", redis_path / "config.py"),
+        ("redis/cache.py.j2", redis_path / "cache.py"),
     )
     existing_targets = [path for _, path in targets if path.exists()]
     if existing_targets:
         existing = ", ".join(str(path) for path in existing_targets)
-        raise FileExistsError(f"Redis integration files already exist: {existing}")
+        raise PyArchError(f"Redis integration files already exist: {existing}")
 
     install_redis_dependencies(project_dir)
 
@@ -241,8 +242,8 @@ def register_redis_compose(compose_file: Path, *, api_service: str) -> Path:
         insert_service_dependency(
             compose_file, api_service, REDIS_COMPOSE_SERVICE, "service_started"
         )
-    except ValueError as error:
-        raise ValueError(
+    except PyArchError as error:
+        raise PyArchError(
             f"{error}. Set `api_service` in the [compose] table of pyarch.toml "
             "if the API service has a different name."
         ) from error

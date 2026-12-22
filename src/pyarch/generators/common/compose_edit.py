@@ -1,16 +1,21 @@
-"""Marker-first insertion of Compose services, environment entries and dependencies.
+"""Marker-first insertion of Compose services, environment, dependencies, volumes.
 
 Generated projects carry two marker comments in ``docker-compose.yml``:
 ``# pyarch:compose-services`` as the last line of the top-level ``services``
 mapping and ``# pyarch:api-environment`` as the last entry of the api
 service's ``environment`` mapping.  Both functions fall back to plain
 structural parsing for projects generated before the markers existed.
-``insert_service_dependency`` needs no marker: it appends to the service's
-``depends_on`` block, creating it when missing.
+``insert_service_dependency`` and ``insert_service_volume`` need no marker:
+they append to the service's ``depends_on`` / ``volumes`` block, creating it
+when missing.  Inline forms (``environment: {A: b}``, ``depends_on: [db]``)
+are rejected instead of being edited blindly.
 """
 
 from collections.abc import Sequence
 from pathlib import Path
+
+from pyarch.errors import PyArchError
+from pyarch.generators.common.filesystem import read_utf8
 
 COMPOSE_SERVICES_MARKER = "# pyarch:compose-services"
 COMPOSE_API_ENVIRONMENT_MARKER = "# pyarch:api-environment"
@@ -18,6 +23,7 @@ COMPOSE_API_ENVIRONMENT_MARKER = "# pyarch:api-environment"
 SERVICES_KEY = "services:"
 ENVIRONMENT_KEY = "environment:"
 DEPENDS_ON_KEY = "depends_on:"
+VOLUMES_KEY = "volumes:"
 SERVICE_INDENT = 2
 SERVICE_BODY_INDENT = 4
 ENVIRONMENT_INDENT = 4
@@ -76,14 +82,21 @@ def insert_service_environment(
     services_start, services_end = _services_block(lines, compose_path)
     service = _find_service(lines, services_start, services_end, service_name)
     if service is None:
-        raise ValueError(
+        raise PyArchError(
             f"Service {service_name!r} was not found under "
             f"{SERVICES_KEY!r} in {compose_path}"
         )
     body_start, body_end = _service_body(lines, service, services_end)
 
     marker = _find_marker(lines, body_start, body_end, COMPOSE_API_ENVIRONMENT_MARKER)
-    environment = _find_key(lines, body_start, body_end, ENVIRONMENT_KEY)
+    environment = _find_key(
+        lines,
+        body_start,
+        body_end,
+        ENVIRONMENT_KEY,
+        service_name=service_name,
+        compose_path=compose_path,
+    )
     if environment is None:
         index = (
             marker if marker is not None else _content_end(lines, body_start, body_end)
@@ -130,22 +143,21 @@ def insert_service_dependency(
     services_start, services_end = _services_block(lines, compose_path)
     service = _find_service(lines, services_start, services_end, service_name)
     if service is None:
-        raise ValueError(
+        raise PyArchError(
             f"Service {service_name!r} was not found under "
             f"{SERVICES_KEY!r} in {compose_path}"
         )
     body_start, body_end = _service_body(lines, service, services_end)
 
-    depends_on = _find_key(lines, body_start, body_end, DEPENDS_ON_KEY)
+    depends_on = _find_key(
+        lines,
+        body_start,
+        body_end,
+        DEPENDS_ON_KEY,
+        service_name=service_name,
+        compose_path=compose_path,
+    )
     if depends_on is None:
-        for text in lines[body_start:body_end]:
-            if _indent(text) == SERVICE_BODY_INDENT and text.strip().startswith(
-                DEPENDS_ON_KEY
-            ):
-                raise ValueError(
-                    f"Inline {DEPENDS_ON_KEY!r} of service {service_name!r} in "
-                    f"{compose_path} is not supported; use a block mapping"
-                )
         index = _content_end(lines, body_start, body_end)
         lines[index:index] = [
             f"{' ' * SERVICE_BODY_INDENT}{DEPENDS_ON_KEY}",
@@ -180,6 +192,56 @@ def insert_service_dependency(
     return True
 
 
+def insert_service_volume(compose_path: Path, service_name: str, volume: str) -> bool:
+    """Add the ``volume`` item (e.g. ``./certs:/app/certs:ro``) to a service.
+
+    Creates the ``volumes`` list when the service lacks one and returns
+    ``False`` when the item is already listed.
+    """
+
+    lines, newline = _read_lines(compose_path)
+    services_start, services_end = _services_block(lines, compose_path)
+    service = _find_service(lines, services_start, services_end, service_name)
+    if service is None:
+        raise PyArchError(
+            f"Service {service_name!r} was not found under "
+            f"{SERVICES_KEY!r} in {compose_path}"
+        )
+    body_start, body_end = _service_body(lines, service, services_end)
+
+    volumes = _find_key(
+        lines,
+        body_start,
+        body_end,
+        VOLUMES_KEY,
+        service_name=service_name,
+        compose_path=compose_path,
+    )
+    if volumes is None:
+        index = _content_end(lines, body_start, body_end)
+        lines[index:index] = [
+            f"{' ' * SERVICE_BODY_INDENT}{VOLUMES_KEY}",
+            f"{' ' * ENVIRONMENT_ENTRY_INDENT}- {volume}",
+        ]
+        _write_lines(compose_path, lines, newline)
+        return True
+
+    entry_start, entry_end = _environment_entries(lines, volumes, body_end)
+    entries = [
+        index
+        for index in range(entry_start, entry_end)
+        if _is_mapping_content(lines[index])
+    ]
+    if any(_list_item(lines[index]) == volume for index in entries):
+        return False
+
+    entry_indent = _indent(lines[entries[0]]) if entries else ENVIRONMENT_ENTRY_INDENT
+    index = entries[-1] + 1 if entries else volumes + 1
+    lines[index:index] = [f"{' ' * entry_indent}- {volume}"]
+    _write_lines(compose_path, lines, newline)
+    return True
+
+
 def _dependency_entry(
     indent: str, dependency: str, condition: str, *, list_form: bool
 ) -> list[str]:
@@ -196,7 +258,7 @@ def _environment_entry(previous: str, key: str, value: str, list_form: bool) -> 
     if (
         not previous.strip()
         or _is_comment(previous)
-        or previous.strip() == ENVIRONMENT_KEY
+        or _indent(previous) <= ENVIRONMENT_INDENT
     ):
         indent = " " * ENVIRONMENT_ENTRY_INDENT
     else:
@@ -205,7 +267,7 @@ def _environment_entry(previous: str, key: str, value: str, list_form: bool) -> 
 
 
 def _read_lines(path: Path) -> tuple[list[str], str]:
-    text = path.read_bytes().decode("utf-8")
+    text = read_utf8(path)
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
@@ -227,7 +289,7 @@ def _services_block(lines: Sequence[str], path: Path) -> tuple[int, int]:
         while end < len(lines) and _is_services_continuation(lines[end]):
             end += 1
         return index + 1, end
-    raise ValueError(f"No top-level {SERVICES_KEY!r} mapping found in {path}")
+    raise PyArchError(f"No top-level {SERVICES_KEY!r} mapping found in {path}")
 
 
 def _is_services_continuation(text: str) -> bool:
@@ -277,24 +339,63 @@ def _service_body(lines: Sequence[str], service: int, end: int) -> tuple[int, in
     return service + 1, index
 
 
-def _find_key(lines: Sequence[str], start: int, end: int, key: str) -> int | None:
+def _find_key(
+    lines: Sequence[str],
+    start: int,
+    end: int,
+    key: str,
+    *,
+    service_name: str,
+    compose_path: Path,
+) -> int | None:
+    """Find a service-level block key, tolerating a trailing comment.
+
+    Raises ``ValueError`` for inline values (``key: {A: b}``, ``key: [a]``).
+    """
+
     for index in range(start, end):
-        if _indent(lines[index]) == ENVIRONMENT_INDENT and lines[index].strip() == key:
-            return index
+        text = lines[index]
+        if _indent(text) != SERVICE_BODY_INDENT or not text.strip().startswith(key):
+            continue
+        rest = text.strip()[len(key) :].strip()
+        if rest and not rest.startswith("#"):
+            raise PyArchError(
+                f"Inline {key!r} of service {service_name!r} in "
+                f"{compose_path} is not supported; use a block form"
+            )
+        return index
     return None
+
+
+def _list_item(text: str) -> str:
+    """Return the scalar of a ``- item`` line without comment or quotes."""
+
+    item = text.strip().removeprefix("-").partition(" #")[0]
+    return item.strip().strip("\"'")
 
 
 def _environment_entries(
     lines: Sequence[str], environment: int, end: int
 ) -> tuple[int, int]:
+    """Return the lines owned by a block key, including an indentless list."""
+
     index = environment + 1
     while index < end:
         text = lines[index]
-        if not text.strip() or _is_comment(text) or _indent(text) > ENVIRONMENT_INDENT:
+        if (
+            not text.strip()
+            or _is_comment(text)
+            or _indent(text) > ENVIRONMENT_INDENT
+            or _is_indentless_item(text)
+        ):
             index += 1
         else:
             break
     return environment + 1, index
+
+
+def _is_indentless_item(text: str) -> bool:
+    return _indent(text) == ENVIRONMENT_INDENT and text.lstrip().startswith("- ")
 
 
 def _environment_is_list(lines: Sequence[str], start: int, end: int) -> bool:

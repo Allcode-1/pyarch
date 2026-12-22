@@ -3,9 +3,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import PurePosixPath, PureWindowsPath
 
+from pyarch.errors import PyArchError
+
 
 class Architecture(StrEnum):
     LAYERED = "layered"
+    MODULAR = "modular"
 
 
 class DatabaseEngine(StrEnum):
@@ -57,24 +60,24 @@ def validate_project_paths(paths: ProjectPaths) -> None:
 
 def _validate_package(name: str, value: str) -> None:
     if not value.isidentifier():
-        raise ValueError(f"{name} must be a valid Python identifier: {value!r}")
+        raise PyArchError(f"{name} must be a valid Python identifier: {value!r}")
     if keyword.iskeyword(value):
-        raise ValueError(f"{name} cannot be a Python keyword: {value!r}")
+        raise PyArchError(f"{name} cannot be a Python keyword: {value!r}")
 
 
 def _validate_relative_dir(name: str, value: str) -> None:
     if not value:
-        raise ValueError(f"{name} must be a non-empty relative path")
+        raise PyArchError(f"{name} must be a non-empty relative path")
     if "\\" in value:
-        raise ValueError(f"{name} must be a POSIX path without backslashes: {value!r}")
+        raise PyArchError(f"{name} must be a POSIX path without backslashes: {value!r}")
     if (
         value.startswith("/")
         or PurePosixPath(value).is_absolute()
         or PureWindowsPath(value).is_absolute()
     ):
-        raise ValueError(f"{name} must be a relative path: {value!r}")
+        raise PyArchError(f"{name} must be a relative path: {value!r}")
     if any(segment == ".." for segment in value.split("/")):
-        raise ValueError(f"{name} must not contain '..' segments: {value!r}")
+        raise PyArchError(f"{name} must not contain '..' segments: {value!r}")
 
 
 @dataclass(slots=True)

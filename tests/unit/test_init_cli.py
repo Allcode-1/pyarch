@@ -9,7 +9,13 @@ from typer.testing import CliRunner
 from pyarch import __version__
 from pyarch.cli import init as init_module
 from pyarch.cli.app import app
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
+from pyarch.errors import PyArchError
 
 runner = CliRunner()
 
@@ -45,7 +51,7 @@ def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Calls:
 
     def fake_add_integration(name: str, start: Path | None = None) -> None:
         if name == recorded.fail_integration:
-            raise ValueError(f"cannot add {name}")
+            raise PyArchError(f"cannot add {name}")
         assert start == tmp_path / recorded.create[0]["project_name"]
         recorded.integrations.append(name)
 
@@ -93,6 +99,7 @@ def test_non_interactive_init_uses_defaults(calls: Calls) -> None:
             "project_name": "my_project",
             "database": DatabaseEngine.POSTGRES,
             "access": DatabaseAccess.ASYNC,
+            "architecture": Architecture.LAYERED,
             "paths": ProjectPaths(),
         }
     ]
@@ -208,6 +215,7 @@ def test_interactive_asks_everything_in_order(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
     fake_prompts.answer("Project name", "shop_api")
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Database", DatabaseEngine.SQLITE)
     fake_prompts.answer("Database access", DatabaseAccess.SYNC)
     fake_prompts.answer("Add auth?", True)
@@ -219,6 +227,7 @@ def test_interactive_asks_everything_in_order(
     assert result.exit_code == 0, result.output
     assert fake_prompts.asked == [
         "Project name",
+        "Architecture",
         "Database",
         "Database access",
         "Add auth?",
@@ -230,6 +239,7 @@ def test_interactive_asks_everything_in_order(
             "project_name": "shop_api",
             "database": DatabaseEngine.SQLITE,
             "access": DatabaseAccess.SYNC,
+            "architecture": Architecture.LAYERED,
             "paths": ProjectPaths(),
         }
     ]
@@ -240,6 +250,7 @@ def test_interactive_defaults_and_choices(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
     fake_prompts.answer("Project name", "shop_api")
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Database", DatabaseEngine.POSTGRES)
     fake_prompts.answer("Database access", DatabaseAccess.ASYNC)
     fake_prompts.answer("Add auth?", False)
@@ -248,6 +259,8 @@ def test_interactive_defaults_and_choices(
 
     runner.invoke(app, ["init"])
 
+    assert fake_prompts.defaults["Architecture"] is Architecture.LAYERED
+    assert set(fake_prompts.choices["Architecture"]) == set(Architecture)
     assert fake_prompts.defaults["Database"] is DatabaseEngine.POSTGRES
     assert fake_prompts.defaults["Database access"] is DatabaseAccess.ASYNC
     assert fake_prompts.defaults["Add auth?"] is False
@@ -259,13 +272,18 @@ def test_interactive_defaults_and_choices(
 def test_interactive_asks_only_what_flags_left_open(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Database access", DatabaseAccess.SYNC)
     fake_prompts.answer("Rename default folders?", False)
 
     result = runner.invoke(app, ["init", "shop_api", "-d", "sqlite", "-i", "redis"])
 
     assert result.exit_code == 0, result.output
-    assert fake_prompts.asked == ["Database access", "Rename default folders?"]
+    assert fake_prompts.asked == [
+        "Architecture",
+        "Database access",
+        "Rename default folders?",
+    ]
     assert calls.create[0]["database"] is DatabaseEngine.SQLITE
     assert calls.create[0]["access"] is DatabaseAccess.SYNC
     assert calls.integrations == ["redis"]
@@ -283,6 +301,8 @@ def test_interactive_all_flags_ask_nothing(
             "sqlite",
             "-a",
             "sync",
+            "-A",
+            "layered",
             "-i",
             "auth",
             "--app-dir",
@@ -297,6 +317,7 @@ def test_interactive_all_flags_ask_nothing(
 def test_path_flag_skips_customize_prompt(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Add auth?", False)
     fake_prompts.answer("Add redis?", False)
 
@@ -305,13 +326,14 @@ def test_path_flag_skips_customize_prompt(
     )
 
     assert result.exit_code == 0, result.output
-    assert fake_prompts.asked == ["Add auth?", "Add redis?"]
+    assert fake_prompts.asked == ["Architecture", "Add auth?", "Add redis?"]
     assert calls.create[0]["paths"] == ProjectPaths(tests="spec")
 
 
 def test_customize_paths_asks_three_questions(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Rename default folders?", True)
     fake_prompts.answer("App package folder", "backend")
     fake_prompts.answer("Tests folder", "checks")
@@ -335,6 +357,7 @@ def test_prompt_validators_reject_bad_input(
     calls: Calls, fake_prompts: FakePrompts
 ) -> None:
     fake_prompts.answer("Project name", "shop_api")
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Database", DatabaseEngine.SQLITE)
     fake_prompts.answer("Database access", DatabaseAccess.SYNC)
     fake_prompts.answer("Add auth?", False)
@@ -362,12 +385,14 @@ def test_prompt_validators_reject_bad_input(
 
 
 @pytest.mark.parametrize(
-    "cancel_at", ["Project name", "Database", "Database access", "Add auth?"]
+    "cancel_at",
+    ["Project name", "Architecture", "Database", "Database access", "Add auth?"],
 )
 def test_cancelled_prompt_aborts_without_creating(
     calls: Calls, fake_prompts: FakePrompts, cancel_at: str
 ) -> None:
     fake_prompts.answer("Project name", "shop_api")
+    fake_prompts.answer("Architecture", Architecture.LAYERED)
     fake_prompts.answer("Database", DatabaseEngine.SQLITE)
     fake_prompts.answer("Database access", DatabaseAccess.SYNC)
     fake_prompts.answer("Add auth?", False)
@@ -387,3 +412,59 @@ def test_init_help_lists_new_flags() -> None:
     assert result.exit_code == 0
     for flag in ("--access", "--integration", "--yes", "-a", "-i", "-y"):
         assert flag in result.stdout
+
+
+def test_architecture_flag_passes_modular_and_asks_nothing(
+    calls: Calls, fake_prompts: FakePrompts
+) -> None:
+    fake_prompts.answer("Add auth?", False)
+    fake_prompts.answer("Add redis?", False)
+    fake_prompts.answer("Rename default folders?", False)
+
+    result = runner.invoke(
+        app,
+        ["init", "shop_api", "-A", "modular", "-d", "sqlite", "-a", "sync"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Architecture" not in fake_prompts.asked
+    assert calls.create[0]["architecture"] is Architecture.MODULAR
+
+
+def test_architecture_long_flag_is_case_insensitive(calls: Calls) -> None:
+    result = runner.invoke(app, ["init", "shop_api", "--architecture", "MODULAR"])
+
+    assert result.exit_code == 0, result.output
+    assert calls.create[0]["architecture"] is Architecture.MODULAR
+
+
+def test_invalid_architecture_is_rejected(calls: Calls) -> None:
+    result = runner.invoke(app, ["init", "shop_api", "-A", "hexagonal"])
+
+    assert result.exit_code != 0
+    assert calls.create == []
+
+
+def test_interactive_modular_choice_is_passed_through(
+    calls: Calls, fake_prompts: FakePrompts
+) -> None:
+    fake_prompts.answer("Project name", "shop_api")
+    fake_prompts.answer("Architecture", Architecture.MODULAR)
+    fake_prompts.answer("Database", DatabaseEngine.SQLITE)
+    fake_prompts.answer("Database access", DatabaseAccess.SYNC)
+    fake_prompts.answer("Add auth?", False)
+    fake_prompts.answer("Add redis?", False)
+    fake_prompts.answer("Rename default folders?", False)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == 0, result.output
+    assert calls.create[0]["architecture"] is Architecture.MODULAR
+
+
+def test_yes_flag_defaults_to_layered(calls: Calls, fake_prompts: FakePrompts) -> None:
+    result = runner.invoke(app, ["init", "my_project", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_prompts.asked == []
+    assert calls.create[0]["architecture"] is Architecture.LAYERED

@@ -26,7 +26,7 @@ _ENV_LEAVES = ("DATABASE_URL", "TEST_DATABASE_URL", "REDIS__URL")
 
 
 @dataclass(frozen=True, slots=True)
-class Layout:
+class Paths:
     """Directory names requested from `pyarch init`."""
 
     application: str
@@ -35,9 +35,9 @@ class Layout:
     init_options: tuple[str, ...] = ()
 
 
-_LAYOUTS = {
-    "default": Layout(application="app", tests="tests", migrations="alembic"),
-    "custom": Layout(
+_PATHS = {
+    "default": Paths(application="app", tests="tests", migrations="alembic"),
+    "custom": Paths(
         application="src_app",
         tests="checks",
         migrations="db/migrations",
@@ -59,19 +59,49 @@ class Project:
 
     workspace: Path
     directory: Path
-    layout: Layout
+    paths: Paths
     access: str
+    architecture: str
     ci_env: Mapping[str, str]
     init_result: subprocess.CompletedProcess[str]
 
 
 _ACCESS_MODES = ("sync", "async")
 
-_PROJECT_PARAMS = [
-    pytest.param((layout, access), id=f"{layout}-paths-{access}")
-    for layout in _LAYOUTS
+_LAYERED_PARAMS = [
+    pytest.param((paths, access, "layered"), id=f"{paths}-paths-{access}")
+    for paths in _PATHS
     for access in _ACCESS_MODES
 ]
+# Modular covers one async and one sync project, with default and custom paths,
+# to keep the (slow) happy-path matrix small.
+_MODULAR_PARAMS = [
+    pytest.param((paths, access, "modular"), id=f"modular-{paths}-paths-{access}")
+    for paths, access in (("default", "async"), ("custom", "sync"))
+]
+_PROJECT_PARAMS = [*_LAYERED_PARAMS, *_MODULAR_PARAMS]
+
+
+def init_architecture_options(architecture: str) -> tuple[str, ...]:
+    return ("-A", architecture)
+
+
+def module_files(project: Project, module: str) -> list[Path]:
+    """Source and test files `generate module` creates, per architecture."""
+
+    app = project.directory / project.paths.application
+    tests = project.directory / project.paths.tests
+    if project.architecture == "modular":
+        files = [
+            app / module / f"{role}.py"
+            for role in ("models", "schemas", "repository", "service", "router")
+        ]
+    else:
+        files = [
+            app / "models" / f"{module}.py",
+            app / "api" / "v1" / f"{module}.py",
+        ]
+    return [*files, tests / f"test_{module}.py"]
 
 
 @pytest.fixture(scope="module", params=_PROJECT_PARAMS)
@@ -79,15 +109,17 @@ def project(
     request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Project:
-    """Init one SQLite project per layout and access mode, then run the chain.
+    """Init one SQLite project per paths/access/architecture, then run the chain.
 
     Every test below only reads or re-runs commands on it; the expensive
     `pyarch init` (which installs dependencies) happens once per combination.
     """
 
-    layout_name, access = request.param
-    layout = _LAYOUTS[layout_name]
-    workspace = tmp_path_factory.mktemp(f"workflow-{layout_name}-{access}")
+    paths_name, access, architecture = request.param
+    paths = _PATHS[paths_name]
+    workspace = tmp_path_factory.mktemp(
+        f"workflow-{architecture}-{paths_name}-{access}"
+    )
     init_result = run_pyarch(
         "init",
         "shop",
@@ -96,7 +128,8 @@ def project(
         "--access",
         access,
         "-y",
-        *layout.init_options,
+        *init_architecture_options(architecture),
+        *paths.init_options,
         cwd=workspace,
         timeout=1800,
     )
@@ -119,8 +152,9 @@ def project(
     return Project(
         workspace=workspace,
         directory=project_dir,
-        layout=layout,
+        paths=paths,
         access=access,
+        architecture=architecture,
         ci_env=ci_env,
         init_result=init_result,
     )
@@ -251,7 +285,7 @@ def test_init_creates_clean_sqlite_project(project: Project) -> None:
     assert "Project created" in project.init_result.stdout
     assert project.directory.is_dir()
     assert (project.directory / "pyarch.toml").is_file()
-    assert (project.directory / project.layout.application).is_dir()
+    assert (project.directory / project.paths.application).is_dir()
 
     leftovers = [
         path.name
@@ -260,15 +294,14 @@ def test_init_creates_clean_sqlite_project(project: Project) -> None:
     ]
     assert leftovers == [], f"staging directories survived init: {leftovers}"
 
-    if project.layout.application != "app":
+    if project.paths.application != "app":
         assert not (project.directory / "app").exists()
         assert not (project.directory / "tests").exists()
         assert not (project.directory / "alembic").exists()
 
 
 def test_generated_module_files_follow_configured_paths(project: Project) -> None:
-    app = project.directory / project.layout.application
-    tests = project.directory / project.layout.tests
+    app = project.directory / project.paths.application
 
     for module in (
         "book",
@@ -279,17 +312,26 @@ def test_generated_module_files_follow_configured_paths(project: Project) -> Non
         "category",
         "book_store",
     ):
-        assert (app / "models" / f"{module}.py").is_file()
-        assert (app / "api" / "v1" / f"{module}.py").is_file()
-        assert (tests / f"test_{module}.py").is_file()
+        for path in module_files(project, module):
+            assert path.is_file(), f"missing {path}"
 
+    if project.architecture == "modular":
+        assert (app / "auth" / "user.py").is_file()
+        assert (app / "auth" / "refresh_session.py").is_file()
+        assert (app / "models.py").is_file()
+        assert (app / "router.py").is_file()
+        assert not (app / "api").exists()
+        assert not (app / "repositories").exists()
+    else:
+        assert (app / "models" / "user.py").is_file()
+        assert (app / "api" / "v1" / "router.py").is_file()
     assert (app / "auth" / "routes.py").is_file()
     assert (app / "infra" / "redis" / "cache.py").is_file()
-    assert (project.directory / project.layout.migrations / "env.py").is_file()
+    assert (project.directory / project.paths.migrations / "env.py").is_file()
 
 
 def test_naming_is_visible_in_tables_and_urls(project: Project) -> None:
-    package = project.layout.application
+    package = project.paths.application
     snippet = textwrap.dedent(
         f"""
         import json
@@ -353,7 +395,9 @@ def test_info_lists_modules_and_integrations(project: Project) -> None:
     result = run_pyarch("info", cwd=project.directory, env={"COLUMNS": "300"})
     output = result.stdout
     assert re.search(
-        rf"^shop · layered · sqlite · {project.access}$", output, re.MULTILINE
+        rf"^shop · {project.architecture} · sqlite · {project.access}$",
+        output,
+        re.MULTILINE,
     ), output
     for module in ("person", "news", "category", "book_store"):
         assert re.search(rf"^\s+{module}\s*$", output, re.MULTILINE), output
@@ -365,9 +409,9 @@ def test_info_lists_modules_and_integrations(project: Project) -> None:
 
 
 def test_migrations_and_quality_gates_pass(project: Project) -> None:
-    package = project.layout.application
-    tests = project.layout.tests
-    versions = project.directory / project.layout.migrations / "versions"
+    package = project.paths.application
+    tests = project.paths.tests
+    versions = project.directory / project.paths.migrations / "versions"
 
     before = set(versions.glob("*.py"))
     run_in_venv(
@@ -413,7 +457,7 @@ def test_migrations_and_quality_gates_pass(project: Project) -> None:
 
 
 def test_app_serves_crud_protected_and_cached_routes(project: Project) -> None:
-    package = project.layout.application
+    package = project.paths.application
     if project.access == "async":
         create_schema = textwrap.dedent(
             """
@@ -615,14 +659,20 @@ def test_ci_workflow_passes_on_clean_clone(project: Project, tmp_path: Path) -> 
         assert (clone / "certs/public.pem").is_file()
 
 
-@pytest.fixture(scope="module", params=_ACCESS_MODES)
+_INTEGRATED_PARAMS = [
+    *(pytest.param((access, "layered"), id=access) for access in _ACCESS_MODES),
+    pytest.param(("async", "modular"), id="modular-async"),
+]
+
+
+@pytest.fixture(scope="module", params=_INTEGRATED_PARAMS)
 def integrated(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Project:
     """A project created with `init -i auth -i redis`: integrations at init time."""
 
-    access = str(request.param)
-    workspace = tmp_path_factory.mktemp(f"init-integrations-{access}")
+    access, architecture = request.param
+    workspace = tmp_path_factory.mktemp(f"init-integrations-{architecture}-{access}")
     init_result = run_pyarch(
         "init",
         "shop",
@@ -635,6 +685,7 @@ def integrated(
         "-i",
         "redis",
         "-y",
+        *init_architecture_options(architecture),
         cwd=workspace,
         timeout=1800,
     )
@@ -643,8 +694,9 @@ def integrated(
     return Project(
         workspace=workspace,
         directory=project_dir,
-        layout=_LAYOUTS["default"],
+        paths=_PATHS["default"],
         access=access,
+        architecture=architecture,
         ci_env=ci_env,
         init_result=init_result,
     )
@@ -657,15 +709,26 @@ def test_init_applies_integrations_and_generated_project_passes_gates(
     assert "Project created" in integrated.init_result.stdout
     assert (root / "app/auth/routes.py").is_file()
     assert (root / "app/infra/redis/cache.py").is_file()
+    auth_models = (
+        ("app/auth/user.py", "app/auth/refresh_session.py")
+        if integrated.architecture == "modular"
+        else ("app/models/user.py", "app/models/refresh_session.py")
+    )
+    for relative in auth_models:
+        assert (root / relative).is_file(), relative
 
     info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
     assert re.search(r"^Integrations\s+auth\b", info, re.MULTILINE), info
     assert re.search(r"^\s+redis\b", info, re.MULTILINE), info
     assert re.search(rf"· {integrated.access}$", info, re.MULTILINE), info
+    assert f"· {integrated.architecture} ·" in info, info
 
     # Modules generated on top of the init-time integrations.
     run_pyarch("generate", "module", "order", "--protected", "--cache", cwd=root)
     run_pyarch("generate", "module", "note", "--public", "--no-cache", cwd=root)
+    for module in ("order", "note"):
+        for path in module_files(integrated, module):
+            assert path.is_file(), f"missing {path}"
     info = run_pyarch("info", cwd=root, env={"COLUMNS": "300"}).stdout
     assert re.search(
         r"^Modules\s+order\s+protected · cached\s*$", info, re.MULTILINE

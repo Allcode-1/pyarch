@@ -10,11 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.auth import service as auth_service
-from {{ app_package }}.auth.dependencies import get_current_active_user, require_admin
-from {{ app_package }}.auth.schemas import RefreshToken, TokenPair, UserCreate, UserRead
-from {{ app_package }}.db.session import get_db
-from {{ app_package }}.models.user import User
+{% for line in [
+    "from " ~ app_package ~ ".auth import service as auth_service",
+    "from " ~ app_package ~ ".auth.dependencies import get_current_active_user, require_admin",
+    "from " ~ app_package ~ ".auth.schemas import RefreshToken, TokenPair, UserCreate, UserRead",
+    "from " ~ app_package ~ ".db.session import get_db",
+    "from " ~ user_model_import ~ " import User",
+] | sort %}
+{{ line }}
+{% endfor %}
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 DbSession = Annotated[{{ "AsyncSession" if is_async else "Session" }}, Depends(get_db)]

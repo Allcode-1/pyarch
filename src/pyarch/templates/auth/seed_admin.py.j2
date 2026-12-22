@@ -25,10 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.auth import service as auth_service
-from {{ app_package }}.auth.schemas import UserCreate
-from {{ app_package }}.db.session import SessionLocal{{ ", engine" if is_async }}
-from {{ app_package }}.models.user import User, UserRole
+{% for line in [
+    "from " ~ app_package ~ ".auth import service as auth_service",
+    "from " ~ app_package ~ ".auth.schemas import UserCreate",
+    "from " ~ app_package ~ ".db.session import SessionLocal" ~ (", engine" if is_async else ""),
+    "from " ~ user_model_import ~ " import User, UserRole",
+] | sort %}
+{{ line }}
+{% endfor %}
 
 
 class SeedError(Exception):

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pyarch.errors import PyArchError
 from pyarch.generators.common.source_edit import (
     insert_class_body_line,
     insert_import,
@@ -279,7 +280,7 @@ def test_insert_class_body_line_adds_gap_after_method(file: Path) -> None:
 def test_insert_class_body_line_requires_existing_class(file: Path) -> None:
     file.write_text("x = 1\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="Class 'Settings' was not found"):
+    with pytest.raises(PyArchError, match="Class 'Settings' was not found"):
         insert_class_body_line(
             file,
             "auth_jwt: int = 1",
@@ -291,7 +292,7 @@ def test_insert_class_body_line_requires_existing_class(file: Path) -> None:
 def test_insert_class_body_line_rejects_single_line_body(file: Path) -> None:
     file.write_text("class Settings: pass\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="single-line body"):
+    with pytest.raises(PyArchError, match="single-line body"):
         insert_class_body_line(
             file,
             "auth_jwt: int = 1",
@@ -386,6 +387,37 @@ def test_insert_list_item_explodes_single_line_list(file: Path) -> None:
         insert_list_item(file, '"Note",', variable="__all__", marker="# none") is False
     )
     assert_ruff_formatted(file.read_text(encoding="utf-8"))
+
+
+def test_insert_list_item_handles_non_ascii_before_multiline_target(
+    file: Path,
+) -> None:
+    file.write_text(
+        '__all__ = [\n    "Пользователь"  # экспорт\n]\n',
+        encoding="utf-8",
+    )
+
+    assert (
+        insert_list_item(file, '"Note",', variable="__all__", marker="# none") is True
+    )
+    assert file.read_text(encoding="utf-8") == (
+        '__all__ = [\n    "Пользователь",  # экспорт\n    "Note",\n]\n'
+    )
+    assert_parses(file)
+
+
+def test_insert_list_item_handles_non_ascii_before_single_line_target(
+    file: Path,
+) -> None:
+    file.write_text('__all__ = ["Юзер", "Ё"]  # список\n', encoding="utf-8")
+
+    assert (
+        insert_list_item(file, '"Note",', variable="__all__", marker="# none") is True
+    )
+    assert file.read_text(encoding="utf-8") == (
+        '__all__ = [\n    "Юзер",\n    "Ё",\n    "Note",\n]  # список\n'
+    )
+    assert_parses(file)
 
 
 def test_insert_list_item_keeps_single_line_list_without_items(file: Path) -> None:

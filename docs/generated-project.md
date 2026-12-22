@@ -1,15 +1,23 @@
 # Generated Project
 
-## Layout
+## Architectures
+
+`pyarch init` creates one of two architectures, chosen with `--architecture`
+(`-A`) and stored in `pyarch.toml` as `project.architecture`. Every later
+command follows it.
+
+### Layered (default)
+
+Code is grouped by layer: all models together, all services together.
 
 ```text
 my_project/
 ├── app/
-│   ├── api/v1/         # routers
-│   ├── core/           # settings
+│   ├── api/v1/         # routers, router.py registers them
+│   ├── core/           # settings, errors
 │   ├── db/             # engine and sessions
-│   ├── dependencies/
-│   ├── models/
+│   ├── dependencies/   # pagination
+│   ├── models/         # models, __init__.py registers them
 │   ├── repositories/
 │   ├── schemas/
 │   ├── services/
@@ -24,6 +32,40 @@ my_project/
 ├── pyarch.toml         # PyArch manifest
 └── pyproject.toml
 ```
+
+### Modular
+
+A modular monolith: one package per feature, with the same layers inside it.
+Everything about `book` lives in `app/book/`, so a feature is read, changed or
+moved out as one folder. Shared code stays at the top of the package.
+
+```text
+my_project/
+├── app/
+│   ├── book/           # one package per module
+│   │   ├── models.py
+│   │   ├── schemas.py
+│   │   ├── repository.py
+│   │   ├── service.py
+│   │   └── router.py
+│   ├── auth/           # auth integration, incl. user.py and refresh_session.py
+│   ├── core/           # settings, errors, pagination
+│   ├── db/             # engine and sessions
+│   ├── models.py       # registers every model for Alembic and tests
+│   ├── router.py       # registers every module router under /api/v1
+│   └── main.py
+├── tests/              # test_book.py, ...
+└── ...                 # same project files as layered
+```
+
+Module names that would clash with these shared names (`core`, `db`, `infra`,
+`auth`, `models`, `router`, `main`) are rejected in modular projects.
+
+Both architectures generate the same code inside the files; only where it lives
+and how it is imported differ. Routes, tables, tests and integrations behave
+the same.
+
+### Paths
 
 The application, tests and migrations directories can be renamed at creation
 time with `--app-dir`, `--tests-dir` and `--migrations-dir`. Every later command

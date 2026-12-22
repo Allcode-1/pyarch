@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.models.{{ module_name }} import {{ model_name }}
+from {{ imports.model }} import {{ model_name }}
 
 
 def _apply_pagination(statement, limit: int | None, offset: int):

@@ -10,6 +10,8 @@ from pyarch.services.add_integration import add_integration
 from pyarch.services.create_module import create_module
 from pyarch.services.create_project import create_project
 
+pytestmark = pytest.mark.e2e
+
 
 @pytest.mark.parametrize(
     "access",

@@ -13,6 +13,9 @@ import ast
 from collections.abc import Sequence
 from pathlib import Path
 
+from pyarch.errors import PyArchError
+from pyarch.generators.common.filesystem import read_utf8
+
 SETTINGS_IMPORTS_MARKER = "# pyarch:settings-imports"
 SETTINGS_FIELDS_MARKER = "# pyarch:settings-fields"
 MODEL_IMPORTS_MARKER = "# pyarch:model-imports"
@@ -77,8 +80,8 @@ def insert_class_body_line(
         class_node = _top_level_class(tree, class_name, path)
         body = class_node.body
         first = body[0]
-        if lines[first.lineno - 1][: first.col_offset].strip():
-            raise ValueError(
+        if _before(lines[first.lineno - 1], first.col_offset).strip():
+            raise PyArchError(
                 f"Class {class_name!r} in {path} has a single-line body; "
                 "add a marker or reformat the class before inserting a line"
             )
@@ -156,7 +159,7 @@ def insert_statement(path: Path, lines: Sequence[str], *, marker: str) -> bool:
 
 
 def _read_lines(path: Path) -> tuple[list[str], str]:
-    text = path.read_bytes().decode("utf-8")
+    text = read_utf8(path)
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
@@ -176,6 +179,20 @@ def _end_line(node: ast.stmt | ast.expr) -> int:
     end = node.end_lineno
     assert end is not None, "Parsed AST nodes have end positions"
     return end
+
+
+def _char_offset(line: str, byte_offset: int | None) -> int:
+    # AST column offsets count UTF-8 bytes, while ``str`` slicing counts characters.
+    assert byte_offset is not None, "Parsed AST nodes have end positions"
+    return len(line.encode("utf-8")[:byte_offset].decode("utf-8"))
+
+
+def _before(line: str, byte_offset: int) -> str:
+    return line[: _char_offset(line, byte_offset)]
+
+
+def _after(line: str, byte_offset: int | None) -> str:
+    return line[_char_offset(line, byte_offset) :]
 
 
 def _insert_at_marker(lines: list[str], marker: str, block: Sequence[str]) -> bool:
@@ -226,7 +243,7 @@ def _top_level_class(tree: ast.Module, class_name: str, path: Path) -> ast.Class
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             return node
-    raise ValueError(f"Class {class_name!r} was not found in {path}")
+    raise PyArchError(f"Class {class_name!r} was not found in {path}")
 
 
 def _list_assignment(tree: ast.Module, variable: str) -> ast.stmt | None:
@@ -272,9 +289,8 @@ def _add_list_item(lines: list[str], assign: ast.stmt, entry: str) -> None:
     elif last is not None:
         if _needs_comma(lines, last, list_node):
             text = lines[end - 1]
-            lines[end - 1] = (
-                f"{text[: last.end_col_offset]},{text[last.end_col_offset :]}"
-            )
+            cut = _char_offset(text, last.end_col_offset)
+            lines[end - 1] = f"{text[:cut]},{text[cut:]}"
         indent = _leading_whitespace(lines[end - 1])
         _insert_block(lines, end, [f"{indent}{element}"])
     else:
@@ -287,7 +303,7 @@ def _needs_comma(lines: Sequence[str], last: ast.expr, list_node: ast.List) -> b
     # commas and comments can appear; without a comma the new item would
     # silently concatenate with the last string element.
     end = _end_line(last)
-    segment = [lines[end - 1][last.end_col_offset :]]
+    segment = [_after(lines[end - 1], last.end_col_offset)]
     segment.extend(lines[end : _end_line(list_node) - 1])
     code = "".join(text.split("#", 1)[0] for text in segment)
     return "," not in code
@@ -302,7 +318,7 @@ def _explode_list(
     source = "\n".join(lines)
     first = lines[assign.lineno - 1]
     bracket_line = lines[_end_line(list_node) - 1]
-    suffix = bracket_line[list_node.end_col_offset :]
+    suffix = _after(bracket_line, list_node.end_col_offset)
     indent = _leading_whitespace(first)
     item_indent = f"{indent}    "
 
@@ -315,7 +331,7 @@ def _explode_list(
     items.append(element)
 
     lines[assign.lineno - 1 : _end_line(assign)] = [
-        f"{first[: list_node.col_offset]}[",
+        f"{_before(first, list_node.col_offset)}[",
         *(f"{item_indent}{item}" for item in items),
         f"{indent}]{suffix}",
     ]

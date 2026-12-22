@@ -1,3 +1,4 @@
+import contextlib
 import json
 import shutil
 import subprocess
@@ -5,8 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pyarch.config.manifest import find_project_root, load_manifest
+from pyarch.config.manifest import MANIFEST_NAME, find_project_root, load_manifest
 from pyarch.config.models import ComposeServices, DatabaseEngine, ProjectManifest
+from pyarch.errors import PyArchError
 from pyarch.generators.common.commands import run_command
 
 
@@ -24,7 +26,7 @@ def ensure_docker_available() -> None:
     """Fail early with an actionable error when Docker cannot serve the command."""
 
     if shutil.which("docker") is None:
-        raise ValueError(
+        raise PyArchError(
             "Docker is not installed or not on PATH; install Docker Desktop "
             "(or Docker Engine) to run database commands"
         )
@@ -33,9 +35,11 @@ def ensure_docker_available() -> None:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
-        raise ValueError("Docker is not running; start Docker Desktop and retry")
+        raise PyArchError("Docker is not running; start Docker Desktop and retry")
 
 
 def compose_service_map(project_root: Path) -> dict[str, Any]:
@@ -47,16 +51,16 @@ def compose_service_map(project_root: Path) -> dict[str, Any]:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         details = (result.stderr or result.stdout or "").strip()
-        raise ValueError(f"docker compose config failed: {details}")
+        raise PyArchError(f"docker compose config failed: {details}")
     try:
         config = json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise ValueError(
-            f"docker compose config returned invalid JSON: {error}"
-        ) from error
+        raise PyArchError(f"docker compose config returned invalid JSON: {error}")
     services = config.get("services")
     return services if isinstance(services, dict) else {}
 
@@ -88,7 +92,7 @@ def resolve_service_role(
     if override is not None:
         if override not in services:
             available = ", ".join(sorted(services)) or "none"
-            raise ValueError(
+            raise PyArchError(
                 f'[compose] {role}_service = "{override}" is not a Compose '
                 f"service; available services: {available}"
             )
@@ -103,9 +107,9 @@ def resolve_service_role(
     else:
         available = ", ".join(sorted(services)) or "none"
         found = f"found no candidate among services: {available}"
-    raise ValueError(
+    raise PyArchError(
         f"Cannot detect the {role} Compose service ({found}); set "
-        f'[compose] {role}_service = "<name>" in pyarch.toml'
+        f'[compose] {role}_service = "<name>" in {MANIFEST_NAME}'
     )
 
 
@@ -136,7 +140,7 @@ def initialize_database(start: Path | None = None) -> DatabaseResult:
     project_root, migrations_path, manifest = validate_database_project(start)
     versions_path = migrations_path / "versions"
     if any(versions_path.glob("*.py")):
-        raise FileExistsError(
+        raise PyArchError(
             "The project already has Alembic revisions; use 'pyarch db upgrade' instead"
         )
 
@@ -147,7 +151,9 @@ def initialize_database(start: Path | None = None) -> DatabaseResult:
             "docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root
         )
 
-    autogenerate_and_apply(project_root, "db init")
+    autogenerate_and_apply(
+        project_root, migrations_path, "db init", manifest.database.engine
+    )
     return _result(project_root, manifest)
 
 
@@ -172,7 +178,12 @@ def upgrade_sqlite_database(
     if not schema_changes_pending(project_root):
         return _result(project_root, manifest, schema_changed=False)
 
-    autogenerate_and_apply(project_root, message)
+    autogenerate_and_apply(
+        project_root,
+        _migrations_path(project_root, manifest),
+        message,
+        manifest.database.engine,
+    )
     return _result(project_root, manifest)
 
 
@@ -186,16 +197,36 @@ def upgrade_postgres_database(
     ensure_docker_available()
     api_service, db_service = resolve_compose_services(project_root)
 
-    run_command("docker", "compose", "stop", api_service, cwd=project_root)
-    run_command("docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root)
-    schema_changed = schema_changes_pending(project_root)
-    if schema_changed:
-        autogenerate_and_apply(project_root, message)
+    try:
+        run_command("docker", "compose", "stop", api_service, cwd=project_root)
+        run_command(
+            "docker", "compose", "up", "-d", "--wait", db_service, cwd=project_root
+        )
+        schema_changed = schema_changes_pending(project_root)
+        if schema_changed:
+            autogenerate_and_apply(
+                project_root,
+                _migrations_path(project_root, manifest),
+                message,
+                manifest.database.engine,
+            )
+    except BaseException:
+        # Never leave the API down; the migration error is the one to report.
+        with contextlib.suppress(Exception):
+            start_api_service(project_root, api_service)
+        raise
     start_api_service(project_root, api_service)
     return _result(project_root, manifest, schema_changed=schema_changed)
 
 
-def autogenerate_and_apply(project_root: Path, message: str) -> None:
+def autogenerate_and_apply(
+    project_root: Path,
+    migrations_path: Path,
+    message: str,
+    engine: DatabaseEngine,
+) -> None:
+    versions_path = migrations_path / "versions"
+    existing_revisions = set(versions_path.glob("*.py"))
     run_command(
         "uv",
         "run",
@@ -206,7 +237,33 @@ def autogenerate_and_apply(project_root: Path, message: str) -> None:
         message,
         cwd=project_root,
     )
-    run_command("uv", "run", "alembic", "upgrade", "head", cwd=project_root)
+    try:
+        run_command("uv", "run", "alembic", "upgrade", "head", cwd=project_root)
+    except BaseException as error:
+        new_revisions = set(versions_path.glob("*.py")) - existing_revisions
+        if engine is DatabaseEngine.POSTGRES:
+            # PostgreSQL DDL is transactional, so a failed upgrade applied
+            # nothing; a leftover revision would make 'db init' refuse to run.
+            for revision in new_revisions:
+                revision.unlink(missing_ok=True)
+        elif new_revisions:
+            # SQLite DDL is not transactional: the failed upgrade may have
+            # applied part of the revision, so deleting it would corrupt history.
+            paths = ", ".join(str(revision) for revision in sorted(new_revisions))
+            error.add_note(
+                f"The revision file was kept: {paths}. The database may be "
+                "partially migrated; review it before running the command again."
+            )
+        raise
+
+
+def _migrations_path(project_root: Path, manifest: ProjectManifest) -> Path:
+    if manifest.paths.migrations is None:
+        raise PyArchError(
+            "The project manifest does not define a migrations directory "
+            f"([paths] migrations in {MANIFEST_NAME}); database commands cannot run"
+        )
+    return project_root / manifest.paths.migrations
 
 
 def _result(
@@ -243,13 +300,7 @@ def validate_database_project(
     project_root = find_project_root(start)
     manifest = load_manifest(project_root)
 
-    if manifest.paths.migrations is None:
-        raise ValueError(
-            "The project manifest does not define a migrations directory "
-            "([paths] migrations in pyarch.toml); database commands cannot run"
-        )
-
-    migrations_path = project_root / manifest.paths.migrations
+    migrations_path = _migrations_path(project_root, manifest)
     required_paths = [
         project_root / ".env",
         # alembic.ini always lives at the project root.
@@ -262,7 +313,7 @@ def validate_database_project(
         required_paths.insert(1, project_root / "docker-compose.yml")
     missing_paths = [path.name for path in required_paths if not path.exists()]
     if missing_paths:
-        raise FileNotFoundError(
+        raise PyArchError(
             "Database project setup is incomplete; missing: " + ", ".join(missing_paths)
         )
 
@@ -277,6 +328,8 @@ def schema_changes_pending(project_root: Path) -> bool:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode == 0:
         return False
@@ -286,11 +339,11 @@ def schema_changes_pending(project_root: Path) -> bool:
         return True
 
     details = output.strip() or f"exit status {result.returncode}"
-    raise ValueError(f"Alembic check failed: {details}")
+    raise PyArchError(f"Alembic check failed: {details}")
 
 
 def validate_migration_message(message: str) -> str:
     normalized_message = message.strip()
     if not normalized_message:
-        raise ValueError("Migration message cannot be empty")
+        raise PyArchError("Migration message cannot be empty")
     return normalized_message

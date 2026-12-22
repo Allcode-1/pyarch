@@ -5,8 +5,15 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
-from pyarch.generators.module.layered import render_layered_module_files
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
+from pyarch.errors import PyArchError
+from pyarch.generators.layouts import get_layout
+from pyarch.generators.module.generate import render_module_files
 from pyarch.services.create_module import create_module
 from pyarch.services.enable_cache import enable_cache
 
@@ -63,13 +70,12 @@ def cached_module_files(
     protected: bool = False,
     access: DatabaseAccess = DatabaseAccess.SYNC,
 ) -> tuple[Path, ...]:
-    rendered = render_layered_module_files(
-        project_dir,
+    rendered = render_module_files(
+        get_layout(Architecture.LAYERED, project_dir, PATHS),
         module_name,
         access=access,
         protected=protected,
         cached=True,
-        paths=PATHS,
     )
     return tuple(rendered)
 
@@ -136,7 +142,7 @@ def test_enable_cache_rejects_modified_module(tmp_path: Path) -> None:
     service.write_text(read(service) + "\n# hand written\n", encoding="utf-8")
     before = snapshot(project)
 
-    with pytest.raises(ValueError, match="backend/services/tasks.py") as error:
+    with pytest.raises(PyArchError, match="backend/services/tasks.py") as error:
         enable_cache("tasks", start=project)
 
     assert "changed after generation" in str(error.value)
@@ -148,7 +154,7 @@ def test_enable_cache_requires_existing_module(tmp_path: Path) -> None:
     project = tmp_path / "live"
     make_project(project, ("redis",))
 
-    with pytest.raises(ValueError, match="was not generated"):
+    with pytest.raises(PyArchError, match="was not generated"):
         enable_cache("tasks", start=project)
 
 
@@ -158,7 +164,7 @@ def test_enable_cache_requires_redis_integration(tmp_path: Path) -> None:
     create_module("tasks", start=project)
 
     message = r"Run `pyarch add integration redis` first"
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(PyArchError, match=message):
         enable_cache("tasks", start=project)
 
     assert "cache" not in read(project / "backend" / "services" / "tasks.py")
@@ -169,7 +175,7 @@ def test_enable_cache_rejects_already_cached_module(tmp_path: Path) -> None:
     make_project(project, ("redis",))
     create_module("tasks", start=project, cached=True)
 
-    with pytest.raises(ValueError, match="already uses Redis caching"):
+    with pytest.raises(PyArchError, match="already uses Redis caching"):
         enable_cache("tasks", start=project)
 
 
@@ -225,7 +231,7 @@ def test_enable_cache_rejects_module_generated_with_other_access_mode(
     manifest.database = replace(manifest.database, access=DatabaseAccess.ASYNC)
     save_manifest(project, manifest)
 
-    with pytest.raises(ValueError, match="changed after generation"):
+    with pytest.raises(PyArchError, match="changed after generation"):
         enable_cache("tasks", start=project)
 
 
@@ -262,7 +268,7 @@ def test_enable_cache_treats_module_with_trailing_slash_routes_as_edited(
     )
     before = snapshot(project)
 
-    with pytest.raises(ValueError, match="changed after generation") as error:
+    with pytest.raises(PyArchError, match="changed after generation") as error:
         enable_cache("tasks", start=project)
 
     message = str(error.value)

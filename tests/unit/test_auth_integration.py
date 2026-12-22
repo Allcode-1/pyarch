@@ -3,13 +3,19 @@ from pathlib import Path
 
 import pytest
 
+from pyarch.config.manifest import create_manifest, load_manifest
 from pyarch.config.models import (
+    Architecture,
     DatabaseAccess,
     DatabaseEngine,
     ProjectPaths,
 )
+from pyarch.errors import PyArchError
+from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import auth
+from pyarch.generators.integration.auth import AUTH_SPEC
+from pyarch.generators.layouts import get_layout
 
 LEGACY_CORE_CONFIG = """from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -61,7 +67,8 @@ def test_auth_integration_registers_into_core_config_without_markers(
     )
 
     created = auth.create_auth_integration(
-        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC
+        get_layout(Architecture.LAYERED, tmp_path, DEFAULT_PROJECT_PATHS),
+        access=DatabaseAccess.SYNC,
     )
     assert created
 
@@ -99,9 +106,10 @@ def test_auth_integration_rejects_missing_core_config(
 
     monkeypatch.setattr(auth, "run_command", fail_on_command)
 
-    with pytest.raises(FileNotFoundError, match="core"):
+    with pytest.raises(PyArchError, match="core"):
         auth.create_auth_integration(
-            tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC
+            get_layout(Architecture.LAYERED, tmp_path, DEFAULT_PROJECT_PATHS),
+            access=DatabaseAccess.SYNC,
         )
 
 
@@ -111,19 +119,19 @@ def build_skeleton(project_dir: Path, paths: ProjectPaths) -> None:
     models_dir = app_path / "models"
     models_dir.mkdir(parents=True)
     (models_dir / "__init__.py").write_text(
-        render_template("layered/models_init.py.j2"), encoding="utf-8"
+        render_template("app/models_registry.py.j2"), encoding="utf-8"
     )
 
     router_dir = app_path / "api" / "v1"
     router_dir.mkdir(parents=True)
     (router_dir / "router.py").write_text(
-        render_template("layered/router.py.j2"), encoding="utf-8"
+        render_template("app/router_registry.py.j2"), encoding="utf-8"
     )
 
     core_dir = app_path / "core"
     core_dir.mkdir(parents=True)
     (core_dir / "config.py").write_text(
-        render_template("layered/config.py.j2"), encoding="utf-8"
+        render_template("app/config.py.j2"), encoding="utf-8"
     )
 
     project_dir.joinpath(".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
@@ -143,7 +151,8 @@ def test_auth_integration_uses_custom_project_paths(
     )
 
     created = auth.create_auth_integration(
-        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC, paths=paths
+        get_layout(Architecture.LAYERED, tmp_path, paths),
+        access=DatabaseAccess.SYNC,
     )
     assert created
 
@@ -193,7 +202,8 @@ def test_auth_integration_async_generates_async_session_code(
     monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
-        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.ASYNC, paths=paths
+        get_layout(Architecture.LAYERED, tmp_path, paths),
+        access=DatabaseAccess.ASYNC,
     )
 
     auth_path = tmp_path / "backend" / "auth"
@@ -232,7 +242,8 @@ def test_auth_integration_sync_generates_admin_seed(
     monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
-        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.SYNC, paths=paths
+        get_layout(Architecture.LAYERED, tmp_path, paths),
+        access=DatabaseAccess.SYNC,
     )
 
     seed = (tmp_path / "backend" / "auth" / "seed_admin.py").read_text(encoding="utf-8")
@@ -262,7 +273,8 @@ def test_auth_integration_async_generates_async_admin_seed(
     monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
-        tmp_path, DatabaseEngine.SQLITE, access=DatabaseAccess.ASYNC, paths=paths
+        get_layout(Architecture.LAYERED, tmp_path, paths),
+        access=DatabaseAccess.ASYNC,
     )
 
     seed = (tmp_path / "backend" / "auth" / "seed_admin.py").read_text(encoding="utf-8")
@@ -291,3 +303,65 @@ def test_auth_env_block_documents_admin_seed_placeholders(
         assert any(line.startswith(f"# {name}=") for line in lines)
     assert not any(line.startswith("ADMIN_") for line in lines)
     assert "# ADMIN_PASSWORD=" in lines
+
+
+def test_dockerignore_excludes_auth_private_key() -> None:
+    rendered = render_template(
+        "project/base/dockerignore.j2", migrations_dir="migrations", tests_dir="tests"
+    )
+
+    assert "certs/" in rendered.splitlines()
+
+
+def test_auth_spec_generate_mounts_certs_into_api_service_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "demo"
+    project_dir.mkdir()
+    build_skeleton(project_dir, DEFAULT_PROJECT_PATHS)
+    create_manifest(
+        project_dir,
+        "demo",
+        DatabaseEngine.POSTGRES,
+        paths=DEFAULT_PROJECT_PATHS,
+        access=DatabaseAccess.SYNC,
+    )
+    compose_file = project_dir / "docker-compose.yml"
+    compose_file.write_text(
+        render_template("project/base/docker-compose.postgres.yml.j2", access="sync"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    manifest = load_manifest(project_dir)
+
+    created = AUTH_SPEC.generate(project_dir, manifest)
+
+    assert compose_file in created
+    assert compose_file in AUTH_SPEC.tracked_files(project_dir, manifest)
+    text = compose_file.read_text(encoding="utf-8")
+    api_section = text.split("\n  api:\n")[1]
+    assert api_section.count("      - ./certs:/app/certs:ro\n") == 1
+    assert text.count("./certs:/app/certs:ro") == 1
+
+    assert auth.register_auth_compose(compose_file, api_service="api") == compose_file
+    assert compose_file.read_text(encoding="utf-8") == text
+
+
+def test_auth_spec_generate_leaves_projects_without_compose_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "demo"
+    project_dir.mkdir()
+    build_skeleton(project_dir, DEFAULT_PROJECT_PATHS)
+    create_manifest(
+        project_dir,
+        "demo",
+        DatabaseEngine.SQLITE,
+        paths=DEFAULT_PROJECT_PATHS,
+        access=DatabaseAccess.SYNC,
+    )
+    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+
+    AUTH_SPEC.generate(project_dir, load_manifest(project_dir))
+
+    assert not (project_dir / "docker-compose.yml").exists()

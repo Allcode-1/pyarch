@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from pyarch.generators.common.filesystem import read_utf8
+
 BASE_GITIGNORE_ENTRIES = (
     ".env",
     ".env.*",
@@ -32,7 +34,9 @@ def ensure_gitignore_entries(
 ) -> Path:
     gitignore_path = project_dir / ".gitignore"
     content = (
-        gitignore_path.read_text(encoding="utf-8") if gitignore_path.exists() else ""
+        read_utf8(gitignore_path).replace("\r\n", "\n")
+        if gitignore_path.exists()
+        else ""
     )
     lines = content.splitlines()
     existing_entries = {line.strip() for line in lines}

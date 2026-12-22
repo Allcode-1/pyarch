@@ -6,6 +6,7 @@ import pytest
 
 from pyarch.config.manifest import create_manifest
 from pyarch.config.models import DatabaseEngine
+from pyarch.errors import PyArchError
 from pyarch.services import database
 
 DEFAULT_SERVICES = {
@@ -160,6 +161,103 @@ def test_upgrade_restarts_compose_only_after_schema_change(
     ]
 
 
+def test_upgrade_restarts_api_and_keeps_original_error_when_alembic_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    stub_docker(monkeypatch)
+    stub_compose_services(monkeypatch)
+
+    def fake_run_command(*command: str, cwd: Path) -> None:
+        calls.append(command)
+        if command[:3] == ("uv", "run", "alembic"):
+            raise RuntimeError("alembic exploded")
+
+    monkeypatch.setattr(database, "run_command", fake_run_command)
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
+
+    with pytest.raises(RuntimeError, match="alembic exploded"):
+        database.upgrade_database("add task priority", project_root)
+
+    assert calls[-1] == ("docker", "compose", "up", "-d", "--build", "--wait", "api")
+
+
+def test_upgrade_failure_to_restart_api_does_not_mask_original_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    stub_docker(monkeypatch)
+    stub_compose_services(monkeypatch)
+
+    def fake_run_command(*command: str, cwd: Path) -> None:
+        if command[:3] == ("uv", "run", "alembic"):
+            raise RuntimeError("alembic exploded")
+        if "--build" in command:
+            raise RuntimeError("restart failed")
+
+    monkeypatch.setattr(database, "run_command", fake_run_command)
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
+
+    with pytest.raises(RuntimeError, match="alembic exploded"):
+        database.upgrade_database("add task priority", project_root)
+
+
+def test_failed_postgres_upgrade_removes_the_revision_it_just_generated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_database_project(tmp_path)
+    versions = project_root / "alembic" / "versions"
+    older_revision = versions / "0001_older.py"
+    older_revision.touch()
+    stub_docker(monkeypatch)
+    stub_compose_services(monkeypatch)
+
+    def fake_run_command(*command: str, cwd: Path) -> None:
+        if "revision" in command:
+            (versions / "0002_new.py").touch()
+        elif "upgrade" in command:
+            raise RuntimeError("upgrade failed")
+
+    monkeypatch.setattr(database, "run_command", fake_run_command)
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
+
+    with pytest.raises(RuntimeError, match="upgrade failed"):
+        database.upgrade_database("add task priority", project_root)
+
+    assert older_revision.exists()
+    assert not (versions / "0002_new.py").exists()
+
+
+def test_failed_sqlite_upgrade_keeps_the_revision_and_notes_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = create_sqlite_project(tmp_path)
+    versions = project_root / "alembic" / "versions"
+    new_revision = versions / "0002_new.py"
+
+    def fake_run_command(*command: str, cwd: Path) -> None:
+        if "revision" in command:
+            new_revision.touch()
+        elif "upgrade" in command:
+            raise RuntimeError("upgrade failed")
+
+    monkeypatch.setattr(database, "run_command", fake_run_command)
+    monkeypatch.setattr(database, "schema_changes_pending", lambda _root: True)
+
+    with pytest.raises(RuntimeError, match="upgrade failed") as excinfo:
+        database.upgrade_database("add task priority", project_root)
+
+    assert new_revision.exists()
+    notes = "\n".join(excinfo.value.__notes__)
+    assert str(new_revision) in notes
+    assert "partially migrated" in notes
+
+
 def test_initialize_database_detects_renamed_services(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -245,7 +343,7 @@ def test_compose_service_map_reports_docker_compose_config_failure(
     )
     monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
 
-    with pytest.raises(ValueError, match="no configuration file provided"):
+    with pytest.raises(PyArchError, match="no configuration file provided"):
         database.compose_service_map(tmp_path)
 
 
@@ -301,9 +399,9 @@ def test_ambiguous_services_require_compose_override(
         },
     )
 
-    with pytest.raises(ValueError, match=r'\[compose\] db_service = "<name>"'):
+    with pytest.raises(PyArchError, match=r'\[compose\] db_service = "<name>"'):
         database.resolve_compose_services(project_root)
-    with pytest.raises(ValueError, match="replica"):
+    with pytest.raises(PyArchError, match="replica"):
         database.resolve_compose_services(project_root)
 
 
@@ -314,7 +412,7 @@ def test_missing_services_require_compose_override(
     project_root = create_database_project(tmp_path)
     stub_compose_services(monkeypatch, {"cache": {"image": "redis:7"}})
 
-    with pytest.raises(ValueError, match=r'\[compose\] api_service = "<name>"'):
+    with pytest.raises(PyArchError, match=r'\[compose\] api_service = "<name>"'):
         database.resolve_compose_services(project_root)
 
 
@@ -334,7 +432,7 @@ def test_unknown_compose_override_lists_available_services(
         {"api": {"build": {"context": "."}}, "db": {"image": "postgres:17"}},
     )
 
-    with pytest.raises(ValueError, match="webapp.*available services: api, db"):
+    with pytest.raises(PyArchError, match="webapp.*available services: api, db"):
         database.resolve_compose_services(project_root)
 
 
@@ -365,7 +463,7 @@ def test_schema_changes_pending_reports_an_actual_alembic_failure(
     )
     monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
 
-    with pytest.raises(ValueError, match="invalid database URL"):
+    with pytest.raises(PyArchError, match="invalid database URL"):
         database.schema_changes_pending(tmp_path)
 
 
@@ -456,7 +554,7 @@ def test_sqlite_initialize_rejects_existing_revisions(
     project_root = create_sqlite_project(tmp_path)
     (project_root / "alembic" / "versions" / "existing.py").touch()
 
-    with pytest.raises(FileExistsError, match="already has Alembic revisions"):
+    with pytest.raises(PyArchError, match="already has Alembic revisions"):
         database.initialize_database(project_root)
 
 
@@ -471,7 +569,7 @@ def test_ensure_docker_available_reports_missing_binary(
         lambda *args, **kwargs: calls.append(args[0]),
     )
 
-    with pytest.raises(ValueError, match="not installed or not on PATH"):
+    with pytest.raises(PyArchError, match="not installed or not on PATH"):
         database.ensure_docker_available()
 
     assert calls == []
@@ -490,7 +588,7 @@ def test_ensure_docker_available_reports_stopped_daemon(
     monkeypatch.setattr(database.shutil, "which", lambda _name: tmp_path / "docker")
     monkeypatch.setattr(database.subprocess, "run", lambda *args, **kwargs: result)
 
-    with pytest.raises(ValueError, match="Docker is not running"):
+    with pytest.raises(PyArchError, match="Docker is not running"):
         database.ensure_docker_available()
 
 
@@ -524,21 +622,21 @@ def test_postgres_upgrade_without_docker_binary_runs_no_commands(
         database, "ensure_docker_available", _raise_docker_not_installed
     )
 
-    with pytest.raises(ValueError, match="Docker is not installed"):
+    with pytest.raises(PyArchError, match="Docker is not installed"):
         database.upgrade_database("add task priority", project_root)
 
     assert calls == []
 
 
 def _raise_docker_not_installed() -> None:
-    raise ValueError("Docker is not installed or not on PATH")
+    raise PyArchError("Docker is not installed or not on PATH")
 
 
 def test_initialize_rejects_existing_revisions(tmp_path: Path) -> None:
     project_root = create_database_project(tmp_path)
     (project_root / "alembic" / "versions" / "existing.py").touch()
 
-    with pytest.raises(FileExistsError, match="already has Alembic revisions"):
+    with pytest.raises(PyArchError, match="already has Alembic revisions"):
         database.initialize_database(project_root)
 
 
@@ -571,7 +669,7 @@ def test_sqlite_project_lists_only_its_own_required_files(tmp_path: Path) -> Non
     project_root.mkdir()
     create_manifest(project_root, "demo", DatabaseEngine.SQLITE)
 
-    with pytest.raises(FileNotFoundError) as error:
+    with pytest.raises(PyArchError) as error:
         database.validate_database_project(project_root)
 
     message = str(error.value)
@@ -583,7 +681,7 @@ def test_postgres_project_requires_compose_file(tmp_path: Path) -> None:
     project_root = create_database_project(tmp_path)
     (project_root / "docker-compose.yml").unlink()
 
-    with pytest.raises(FileNotFoundError, match="docker-compose.yml"):
+    with pytest.raises(PyArchError, match="docker-compose.yml"):
         database.validate_database_project(project_root)
 
 
@@ -597,11 +695,11 @@ def test_validate_database_project_requires_migrations_path(tmp_path: Path) -> N
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="migrations"):
+    with pytest.raises(PyArchError, match="migrations"):
         database.validate_database_project(project_root)
 
 
 @pytest.mark.parametrize("message", ("", "   "))
 def test_upgrade_rejects_blank_migration_message(message: str) -> None:
-    with pytest.raises(ValueError, match="cannot be empty"):
+    with pytest.raises(PyArchError, match="cannot be empty"):
         database.validate_migration_message(message)

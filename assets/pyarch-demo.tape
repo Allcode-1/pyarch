@@ -36,6 +36,11 @@ Sleep 1.2s
 Type "myapp"
 Sleep 800ms
 Enter
+Wait+Screen@10s /Architecture/
+Sleep 1.6s
+Down
+Sleep 1.2s
+Enter
 Wait+Screen@10s /Database/
 Sleep 2s
 Down

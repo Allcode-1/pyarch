@@ -10,24 +10,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 {% endif %}
 
-from {{ app_package }}.auth.dependencies import get_current_active_user
-from {{ app_package }}.db.session import get_db
-from {{ app_package }}.dependencies.pagination import Pagination, get_pagination
+{% set first_party = [
+    "from " ~ app_package ~ ".db.session import get_db",
+    "from " ~ pagination_import ~ " import Pagination, get_pagination",
+    "from " ~ imports.schema ~ " import (\n    " ~ model_name ~ "Create,\n    " ~ model_name ~ "Page,\n    " ~ model_name ~ "Read,\n    " ~ model_name ~ "Update,\n)",
+    "from " ~ imports.service ~ " import " ~ model_name ~ "Service",
+] %}
 {% if cached %}
-from {{ app_package }}.infra.redis.cache import Cache, get_cache
+{% set first_party = first_party + ["from " ~ app_package ~ ".infra.redis.cache import Cache, get_cache"] %}
 {% endif %}
-from {{ app_package }}.models.user import User
-from {{ app_package }}.schemas.{{ module_name }} import (
-    {{ model_name }}Create,
-    {{ model_name }}Page,
-    {{ model_name }}Read,
-    {{ model_name }}Update,
-)
-from {{ app_package }}.services.{{ module_name }} import {{ model_name }}Service
+{# Order follows ruff isort: import paths depend on the architecture. #}
+{% for line in first_party | sort %}
+{{ line }}
+{% endfor %}
 
 router = APIRouter()
 DbSession = Annotated[{{ "AsyncSession" if is_async else "Session" }}, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_active_user)]
 PaginationDep = Annotated[Pagination, Depends(get_pagination)]
 {% if cached %}
 CacheDep = Annotated[Cache, Depends(get_cache)]
@@ -41,7 +39,6 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 )
 {{ def_ }} add_{{ module_name }}_router(
     payload: {{ model_name }}Create,
-    user: CurrentUser,
     db: DbSession,
 {% if cached %}
     cache: CacheDep,
@@ -52,7 +49,6 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 
 @router.get("", response_model={{ model_name }}Page)
 {{ def_ }} list_{{ resource_name }}_router(
-    user: CurrentUser,
     db: DbSession,
     pagination: PaginationDep,
 {% if cached %}
@@ -63,14 +59,15 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 
 
 @router.get("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
+{% if cached %}
 {{ def_ }} get_{{ module_name }}_router(
     {{ module_name }}_id: int,
-    user: CurrentUser,
     db: DbSession,
-{% if cached %}
     cache: CacheDep,
-{% endif %}
 ):
+{% else %}
+{{ def_ }} get_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
+{% endif %}
     return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).get({{ module_name }}_id)
 
 
@@ -78,7 +75,6 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 {{ def_ }} update_{{ module_name }}_router(
     {{ module_name }}_id: int,
     payload: {{ model_name }}Update,
-    user: CurrentUser,
     db: DbSession,
 {% if cached %}
     cache: CacheDep,
@@ -91,12 +87,13 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
     "/{{ '{' }}{{ module_name }}_id{{ '}' }}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
+{% if cached %}
 {{ def_ }} delete_{{ module_name }}_router(
     {{ module_name }}_id: int,
-    user: CurrentUser,
     db: DbSession,
-{% if cached %}
     cache: CacheDep,
-{% endif %}
 ):
+{% else %}
+{{ def_ }} delete_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
+{% endif %}
     return {{ await_ }}{{ model_name }}Service(db{% if cached %}, cache{% endif %}).delete({{ module_name }}_id)

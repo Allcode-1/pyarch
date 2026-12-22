@@ -9,6 +9,7 @@ from pyarch.cli import generate
 from pyarch.cli.app import app
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
 from pyarch.config.models import DatabaseEngine, ProjectPaths
+from pyarch.errors import PyArchError
 from pyarch.services import create_module as create_module_service
 from pyarch.services.create_module import GeneratedModule, create_module
 
@@ -127,7 +128,7 @@ def test_create_module_protected_records_state(
     save_manifest(tmp_path, manifest)
     monkeypatch.setattr(
         create_module_service,
-        "create_layered_module",
+        "create_module_files",
         lambda *args, **kwargs: (),
     )
 
@@ -145,7 +146,7 @@ def test_generate_module_cache_reports_missing_redis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail_create_module(*args: object, **kwargs: object) -> GeneratedModule:
-        raise ValueError(
+        raise PyArchError(
             "Cached module requires redis integration. "
             "Run `pyarch add integration redis` first."
         )

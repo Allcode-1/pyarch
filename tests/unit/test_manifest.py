@@ -1,8 +1,10 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from pyarch.config.manifest import (
+    SCHEMA_VERSION,
     ManifestError,
     create_manifest,
     find_project_root,
@@ -15,6 +17,7 @@ from pyarch.config.models import (
     DatabaseEngine,
     ProjectPaths,
 )
+from pyarch.errors import PyArchError
 
 
 def test_manifest_round_trip_and_project_root_discovery(tmp_path: Path) -> None:
@@ -187,7 +190,7 @@ def test_load_manifest_rejects_non_table_compose(tmp_path: Path) -> None:
     ["my-app", "class", "a/b", "2fast", ""],
 )
 def test_project_paths_rejects_invalid_application(application: str) -> None:
-    with pytest.raises(ValueError, match="Application package"):
+    with pytest.raises(PyArchError, match="Application package"):
         ProjectPaths(application=application)
 
 
@@ -196,7 +199,7 @@ def test_project_paths_rejects_invalid_application(application: str) -> None:
     ["../x", "my-tests", "def", "a/b"],
 )
 def test_project_paths_rejects_invalid_tests(tests: str) -> None:
-    with pytest.raises(ValueError, match="Tests directory"):
+    with pytest.raises(PyArchError, match="Tests directory"):
         ProjectPaths(tests=tests)
 
 
@@ -205,7 +208,7 @@ def test_project_paths_rejects_invalid_tests(tests: str) -> None:
     ["../x", "/etc/alembic", "C:/alembic", "src\\migrations", ""],
 )
 def test_project_paths_rejects_invalid_migrations(migrations: str) -> None:
-    with pytest.raises(ValueError, match="Migrations directory"):
+    with pytest.raises(PyArchError, match="Migrations directory"):
         ProjectPaths(migrations=migrations)
 
 
@@ -221,6 +224,35 @@ def test_load_manifest_rejects_invalid_paths(tmp_path: Path) -> None:
 
     with pytest.raises(ManifestError, match="Application package"):
         load_manifest(project_dir)
+
+
+@pytest.mark.parametrize(
+    "content",
+    (b"project = [unterminated\n", "name = 'привет'\n".encode("cp1251")),
+    ids=("toml-syntax", "not-utf8"),
+)
+def test_load_manifest_reports_unreadable_manifest(
+    tmp_path: Path, content: bytes
+) -> None:
+    (tmp_path / "pyarch.toml").write_bytes(content)
+
+    with pytest.raises(ManifestError, match="Invalid pyarch.toml"):
+        load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "content",
+    (b"project = [unterminated\n", "name = 'привет'\n".encode("cp1251")),
+    ids=("toml-syntax", "not-utf8"),
+)
+def test_save_manifest_reports_unreadable_manifest(
+    tmp_path: Path, content: bytes
+) -> None:
+    manifest = create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    (tmp_path / "pyarch.toml").write_bytes(content)
+
+    with pytest.raises(ManifestError, match="Invalid pyarch.toml"):
+        save_manifest(tmp_path, manifest)
 
 
 def test_manifest_defaults_to_async_database_access(tmp_path: Path) -> None:
@@ -254,3 +286,97 @@ def test_load_manifest_rejects_unknown_database_access(tmp_path: Path) -> None:
 
     with pytest.raises(ManifestError):
         load_manifest(tmp_path)
+
+
+def test_load_manifest_rejects_newer_schema_version(tmp_path: Path) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    manifest_path = tmp_path / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            f"schema_version = {SCHEMA_VERSION}",
+            f"schema_version = {SCHEMA_VERSION + 1}",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestError, match="upgrade pyarch"):
+        load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize("version", ["0", "-1", '"abc"'])
+def test_load_manifest_rejects_invalid_schema_version(
+    tmp_path: Path, version: str
+) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    manifest_path = tmp_path / "pyarch.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            f"schema_version = {SCHEMA_VERSION}", f"schema_version = {version}"
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestError):
+        load_manifest(tmp_path)
+
+
+def test_load_manifest_accepts_current_schema_version(tmp_path: Path) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+
+    assert load_manifest(tmp_path).schema_version == SCHEMA_VERSION
+
+
+def test_load_manifest_applies_schema_upgrades_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    calls: list[int] = []
+
+    def upgrade(raw: dict[str, Any]) -> dict[str, Any]:
+        calls.append(1)
+        return raw
+
+    monkeypatch.setattr("pyarch.config.manifest.SCHEMA_VERSION", 2)
+    monkeypatch.setattr("pyarch.config.manifest.SCHEMA_UPGRADES", {1: upgrade})
+
+    loaded = load_manifest(tmp_path)
+
+    assert calls == [1]
+    assert loaded.schema_version == 2
+
+
+def test_save_manifest_preserves_comments_and_unknown_keys(tmp_path: Path) -> None:
+    create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    manifest_path = tmp_path / "pyarch.toml"
+    manifest_path.write_text(
+        "# my notes\n"
+        + manifest_path.read_text(encoding="utf-8").replace(
+            'name = "project"\n', 'name = "project"\nowner = "me"\n', 1
+        )
+        + "\n[custom]\nkey = 1\n",
+        encoding="utf-8",
+    )
+
+    manifest = load_manifest(tmp_path)
+    manifest.state.modules.append("tasks")
+    save_manifest(tmp_path, manifest)
+
+    text = manifest_path.read_text(encoding="utf-8")
+    assert "# my notes" in text
+    assert 'owner = "me"' in text
+    assert "[custom]\nkey = 1" in text
+    assert load_manifest(tmp_path).state.modules == ["tasks"]
+
+
+def test_save_manifest_removes_cleared_optional_keys(tmp_path: Path) -> None:
+    manifest = create_manifest(tmp_path, "project", DatabaseEngine.SQLITE)
+    manifest.compose = ComposeServices(api="backend", db="postgres_db")
+    save_manifest(tmp_path, manifest)
+    assert "[compose]" in (tmp_path / "pyarch.toml").read_text(encoding="utf-8")
+
+    manifest.compose = ComposeServices()
+    save_manifest(tmp_path, manifest)
+
+    text = (tmp_path / "pyarch.toml").read_text(encoding="utf-8")
+    assert "[compose]" not in text
+    assert load_manifest(tmp_path).compose == ComposeServices()

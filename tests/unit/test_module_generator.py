@@ -4,14 +4,23 @@ from pathlib import Path
 import pytest
 
 from pyarch.config.manifest import create_manifest, load_manifest, save_manifest
-from pyarch.config.models import DatabaseAccess, DatabaseEngine, ProjectPaths
-from pyarch.generators.module.layered import (
-    create_layered_module,
+from pyarch.config.models import (
+    Architecture,
+    DatabaseAccess,
+    DatabaseEngine,
+    ProjectPaths,
+)
+from pyarch.errors import PyArchError
+from pyarch.generators.common.naming import (
     normalize_module_name,
     pluralize_identifier,
-    render_layered_module_files,
     to_pascal_case,
     url_segment,
+)
+from pyarch.generators.layouts import get_layout
+from pyarch.generators.module.generate import (
+    create_module_files,
+    render_module_files,
 )
 from pyarch.services.create_module import create_module
 
@@ -30,7 +39,7 @@ def test_normalize_module_name(raw_name: str, normalized_name: str) -> None:
 
 @pytest.mark.parametrize("raw_name", ("", "2tasks", "user name", "class"))
 def test_normalize_module_name_rejects_invalid_identifiers(raw_name: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(PyArchError):
         normalize_module_name(raw_name)
 
 
@@ -100,7 +109,7 @@ def _make_layered_skeleton(project_dir: Path, paths: ProjectPaths) -> tuple[Path
     return models_init, main_router
 
 
-def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
+def test_create_module_files_works_without_markers(tmp_path: Path) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     models_init, main_router = _make_layered_skeleton(tmp_path, paths)
     models_init.write_text(
@@ -112,12 +121,10 @@ def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    create_layered_module(
-        tmp_path,
+    create_module_files(
+        get_layout(Architecture.LAYERED, tmp_path, paths),
         "inventory_item",
-        "sqlite",
         access=DatabaseAccess.SYNC,
-        paths=paths,
     )
 
     models_text = models_init.read_text(encoding="utf-8")
@@ -147,16 +154,14 @@ def test_create_layered_module_works_without_markers(tmp_path: Path) -> None:
     ast.parse(router_text)
 
 
-def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
+def test_create_module_files_honors_custom_paths(tmp_path: Path) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     models_init, main_router = _make_layered_skeleton(tmp_path, paths)
 
-    created = create_layered_module(
-        tmp_path,
+    created = create_module_files(
+        get_layout(Architecture.LAYERED, tmp_path, paths),
         "inventory_item",
-        "sqlite",
         access=DatabaseAccess.SYNC,
-        paths=paths,
     )
 
     app_dir = tmp_path / "backend"
@@ -199,19 +204,17 @@ def test_create_layered_module_honors_custom_paths(tmp_path: Path) -> None:
     assert "from backend.repositories.inventory_item import (" in service_text
 
 
-def test_create_layered_module_cached_wires_cache_into_all_layers(
+def test_create_module_files_cached_wires_cache_into_all_layers(
     tmp_path: Path,
 ) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     _make_layered_skeleton(tmp_path, paths)
 
-    create_layered_module(
-        tmp_path,
+    create_module_files(
+        get_layout(Architecture.LAYERED, tmp_path, paths),
         "inventory_item",
-        "sqlite",
         access=DatabaseAccess.SYNC,
         cached=True,
-        paths=paths,
     )
 
     app_dir = tmp_path / "backend"
@@ -253,7 +256,7 @@ def _make_manifest_project(
 def test_create_module_cached_requires_redis_integration(tmp_path: Path) -> None:
     _make_manifest_project(tmp_path, ("auth",))
 
-    with pytest.raises(ValueError, match=r"Run `pyarch add integration redis` first"):
+    with pytest.raises(PyArchError, match=r"Run `pyarch add integration redis` first"):
         create_module("tasks", start=tmp_path, cached=True)
 
     assert not (tmp_path / "app" / "services" / "tasks.py").exists()
@@ -291,7 +294,7 @@ def test_create_module_rejects_table_collisions(
     manifest.state.modules.extend(modules)
     save_manifest(tmp_path, manifest)
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(PyArchError, match=message):
         create_module(name, start=tmp_path)
 
     assert load_manifest(tmp_path).state.modules == modules
@@ -308,8 +311,8 @@ MODULE_VARIANTS = (
 def _render_task_module(
     project_dir: Path, access: DatabaseAccess, *, protected: bool, cached: bool
 ) -> dict[str, str]:
-    rendered = render_layered_module_files(
-        project_dir,
+    rendered = render_module_files(
+        get_layout(Architecture.LAYERED, project_dir, ProjectPaths()),
         "task",
         access=access,
         protected=protected,
@@ -415,8 +418,9 @@ def test_render_async_protected_module_keeps_auth_dependency(tmp_path: Path) -> 
 
 
 def test_render_module_requires_access(tmp_path: Path) -> None:
+    layout = get_layout(Architecture.LAYERED, tmp_path, ProjectPaths())
     with pytest.raises(TypeError):
-        render_layered_module_files(tmp_path, "task")  # type: ignore[call-arg]
+        render_module_files(layout, "task")  # type: ignore[call-arg]
 
 
 def test_create_module_uses_manifest_access(tmp_path: Path) -> None:
@@ -461,8 +465,12 @@ def test_url_segment_uses_dashes(module_name: str, expected_segment: str) -> Non
 def test_render_module_uses_slashless_dashed_collection_routes(
     tmp_path: Path, access: DatabaseAccess, protected: bool, cached: bool
 ) -> None:
-    rendered = render_layered_module_files(
-        tmp_path, "book_store", access=access, protected=protected, cached=cached
+    rendered = render_module_files(
+        get_layout(Architecture.LAYERED, tmp_path, ProjectPaths()),
+        "book_store",
+        access=access,
+        protected=protected,
+        cached=cached,
     )
     files = {path.parent.name: content for path, content in rendered.items()}
 
@@ -483,8 +491,12 @@ def test_render_module_uses_slashless_dashed_collection_routes(
 def test_render_module_schemas_forbid_unknown_fields(
     tmp_path: Path, access: DatabaseAccess, protected: bool, cached: bool
 ) -> None:
-    rendered = render_layered_module_files(
-        tmp_path, "task", access=access, protected=protected, cached=cached
+    rendered = render_module_files(
+        get_layout(Architecture.LAYERED, tmp_path, ProjectPaths()),
+        "task",
+        access=access,
+        protected=protected,
+        cached=cached,
     )
     schema = next(
         content for path, content in rendered.items() if path.parent.name == "schemas"

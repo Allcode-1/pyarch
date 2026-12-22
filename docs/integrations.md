@@ -32,6 +32,10 @@ Adds JWT authentication with generated RSA keys and a `User` model.
 - In async projects password hashing and verification (bcrypt, CPU-bound) run
   in a threadpool via `await run_in_threadpool(...)`, so they do not block the
   event loop; routes and database access are `async def` on `AsyncSession`.
+- The RSA keys live in `certs/`, which is excluded from the Docker image
+  (`.dockerignore`) and from git. For projects with `docker-compose.yml` the
+  `api` service gets a read-only bind mount `./certs:/app/certs:ro`. Projects
+  generated before 0.5.1 should add `certs/` to `.dockerignore` themselves.
 
 ### Admin seed
 

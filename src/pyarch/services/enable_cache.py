@@ -6,13 +6,13 @@ from pyarch.config.manifest import (
     load_manifest,
     save_manifest,
 )
-from pyarch.config.models import DatabaseAccess, ProjectPaths
-from pyarch.generators.common.filesystem import rollback_file_changes
+from pyarch.config.models import DatabaseAccess
+from pyarch.errors import PyArchError
+from pyarch.generators.common.filesystem import read_utf8, rollback_file_changes
+from pyarch.generators.common.naming import normalize_module_name
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
-from pyarch.generators.module.layered import (
-    normalize_module_name,
-    render_layered_module_files,
-)
+from pyarch.generators.layouts import Layout, get_layout
+from pyarch.generators.module.generate import render_module_files
 
 
 def enable_cache(
@@ -26,33 +26,32 @@ def enable_cache(
     normalized_name = normalize_module_name(module_name)
 
     if normalized_name not in manifest.state.modules:
-        raise ValueError(
+        raise PyArchError(
             f"Module {normalized_name!r} was not generated in this project. "
             f"Run `pyarch generate module {normalized_name}` first."
         )
 
     if REDIS_INTEGRATION_NAME not in manifest.state.integrations:
-        raise ValueError(
+        raise PyArchError(
             "Cached module requires redis integration. "
             "Run `pyarch add integration redis` first."
         )
 
     if normalized_name in manifest.state.cached_modules:
-        raise ValueError(f"Module {normalized_name!r} already uses Redis caching")
+        raise PyArchError(f"Module {normalized_name!r} already uses Redis caching")
 
-    paths = manifest.paths
     access = manifest.database.access
-    targets = _cache_targets(project_root, normalized_name, paths)
+    layout = get_layout(manifest.project.architecture, project_root, manifest.paths)
+    targets = _cache_targets(layout, normalized_name)
     current = {path: _read_normalized(path) for path in targets.values()}
 
     router = targets["router"]
     variants = {
         protected: _render_uncached(
-            project_root,
+            layout,
             normalized_name,
             access=access,
             protected=protected,
-            paths=paths,
         )
         for protected in (False, True)
     }
@@ -82,20 +81,19 @@ def enable_cache(
         changed = ", ".join(
             path.relative_to(project_root).as_posix() for path in modified
         )
-        raise ValueError(
+        raise PyArchError(
             f"Cannot enable Redis caching for module {normalized_name!r}: "
             f"these files were changed after generation: {changed}. "
             "Edit the module by hand to add caching instead; "
             "see docs/integrations.md."
         )
 
-    cached = render_layered_module_files(
-        project_root,
+    cached = render_module_files(
+        layout,
         normalized_name,
         access=access,
         protected=protected_flag,
         cached=True,
-        paths=paths,
     )
     changed_files = tuple(targets.values())
 
@@ -109,45 +107,35 @@ def enable_cache(
 
 
 def _render_uncached(
-    project_root: Path,
+    layout: Layout,
     module_name: str,
     *,
     access: DatabaseAccess,
     protected: bool,
-    paths: ProjectPaths,
 ) -> dict[Path, str]:
-    rendered = render_layered_module_files(
-        project_root,
+    rendered = render_module_files(
+        layout,
         module_name,
         access=access,
         protected=protected,
         cached=False,
-        paths=paths,
     )
     return {
         path: _normalize_line_endings(content) for path, content in rendered.items()
     }
 
 
-def _cache_targets(
-    project_root: Path,
-    module_name: str,
-    paths: ProjectPaths,
-) -> dict[str, Path]:
-    app_path = project_root / paths.application
-    return {
-        "service": app_path / "services" / f"{module_name}.py",
-        "router": app_path / "api" / "v1" / f"{module_name}.py",
-        "test": project_root / paths.tests / f"test_{module_name}.py",
-    }
+def _cache_targets(layout: Layout, module_name: str) -> dict[str, Path]:
+    files = layout.module_files(module_name)
+    return {"service": files.service, "router": files.router, "test": files.test}
 
 
 def _read_normalized(file_path: Path) -> str:
     """Read a module file with Windows line endings normalized for comparison."""
 
     if not file_path.is_file():
-        raise FileNotFoundError(f"Module file is missing: {file_path}")
-    return _normalize_line_endings(file_path.read_text(encoding="utf-8"))
+        raise PyArchError(f"Module file is missing: {file_path}")
+    return _normalize_line_endings(read_utf8(file_path))
 
 
 def _normalize_line_endings(text: str) -> str:
