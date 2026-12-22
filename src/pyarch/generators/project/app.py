@@ -7,7 +7,8 @@ from pyarch.config.models import (
     DatabaseEngine,
     ProjectPaths,
 )
-from pyarch.generators.common.commands import run_command
+from pyarch.generators.common.changes import record_write
+from pyarch.generators.common.commands import run_command, uv_add
 from pyarch.generators.common.filesystem import (
     DEFAULT_PROJECT_PATHS,
     create_module_path,
@@ -78,8 +79,8 @@ def install_dependencies(
     runtime_dependencies.extend(SQL_RUNTIME_DEPENDENCIES[access])
     runtime_dependencies.extend(DATABASE_RUNTIME_DEPENDENCIES[(database, access)])
 
-    run_command("uv", "add", *runtime_dependencies, cwd=project_dir)
-    run_command("uv", "add", "--dev", *COMMON_DEV_DEPENDENCIES, cwd=project_dir)
+    uv_add(project_dir, *runtime_dependencies)
+    uv_add(project_dir, *COMMON_DEV_DEPENDENCIES, dev=True)
 
 
 def create_app_structure(layout: Layout) -> None:
@@ -132,6 +133,7 @@ def create_database_setup(
     # Ready-to-run local settings; never overwrite user values.
     env_path = project_dir / ".env"
     if not env_path.exists():
+        record_write(env_path)
         shutil.copyfile(project_dir / ".env.example", env_path)
 
 

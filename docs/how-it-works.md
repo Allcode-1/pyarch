@@ -10,13 +10,22 @@ The CLI parses input and calls application services. Generators render Jinja2
 templates and edit existing files. The manifest gives later commands the
 project context.
 
+Where each file goes is decided in one place, the project's layout
+(`generators/layouts/`): `LayeredLayout` or `ModularLayout`, picked from
+`project.architecture` in the manifest. Generators and services ask the layout
+for module file paths, import paths and the model and router registries, so
+templates stay the same for both architectures.
+
 ## Safe Generation
 
 `pyarch init` builds the project in a staging directory and moves it into place
 only after every step succeeds; on failure the staging directory is removed.
 
-`generate module` and `add integration` record every file they touch, including
-the manifest and dependency files, and restore them if any step fails.
+`generate module`, `add integration` and `add cache` run inside a change
+journal: every file write and directory creation is recorded as it happens,
+including the manifest and the `pyproject.toml` / `uv.lock` changes made by
+`uv add`. If any step fails, or the command is interrupted, recorded files are
+restored and new files and directories are removed.
 
 ## Dry Run
 

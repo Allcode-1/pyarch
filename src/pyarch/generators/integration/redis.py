@@ -2,7 +2,7 @@ from pathlib import Path
 
 from pyarch.config.models import DatabaseAccess, ProjectManifest, ProjectPaths
 from pyarch.errors import PyArchError
-from pyarch.generators.common.commands import run_command
+from pyarch.generators.common.commands import uv_add
 from pyarch.generators.common.compose_edit import (
     insert_compose_service,
     insert_service_dependency,
@@ -89,32 +89,6 @@ def redis_infra_paths(project_dir: Path, paths: ProjectPaths) -> tuple[Path, Pat
     return infra_path, infra_path / "redis"
 
 
-def redis_tracked_files(
-    project_dir: Path, manifest: ProjectManifest
-) -> tuple[Path, ...]:
-    paths = manifest.paths
-    infra_path, redis_path = redis_infra_paths(project_dir, paths)
-    return (
-        infra_path / "__init__.py",
-        redis_path / "__init__.py",
-        redis_path / "config.py",
-        redis_path / "cache.py",
-        project_dir / paths.application / "core" / "config.py",
-        project_dir / paths.tests / "conftest.py",
-        project_dir / ".env.example",
-        project_dir / ".env",
-        project_dir / "docker-compose.yml",
-        project_dir / "pyproject.toml",
-        project_dir / "uv.lock",
-    )
-
-
-def redis_tracked_dirs(
-    project_dir: Path, manifest: ProjectManifest
-) -> tuple[Path, ...]:
-    return redis_infra_paths(project_dir, manifest.paths)
-
-
 def create_redis_integration(
     project_dir: Path,
     *,
@@ -196,8 +170,8 @@ def generate_redis_integration(
 
 
 def install_redis_dependencies(project_dir: Path) -> None:
-    run_command("uv", "add", *REDIS_RUNTIME_DEPENDENCIES, cwd=project_dir)
-    run_command("uv", "add", "--dev", *REDIS_DEV_DEPENDENCIES, cwd=project_dir)
+    uv_add(project_dir, *REDIS_RUNTIME_DEPENDENCIES)
+    uv_add(project_dir, *REDIS_DEV_DEPENDENCIES, dev=True)
 
 
 def register_redis_settings(core_config: Path, *, app_package: str) -> Path:
@@ -252,8 +226,6 @@ def register_redis_compose(compose_file: Path, *, api_service: str) -> Path:
 
 REDIS_SPEC = IntegrationSpec(
     name=REDIS_INTEGRATION_NAME,
-    tracked_files=redis_tracked_files,
-    tracked_dirs=redis_tracked_dirs,
     generate=generate_redis_integration,
     summary="Redis cache for single-item reads",
 )

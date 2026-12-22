@@ -8,7 +8,8 @@ from pyarch.config.models import (
     ProjectManifest,
 )
 from pyarch.errors import PyArchError
-from pyarch.generators.common.commands import run_command
+from pyarch.generators.common.changes import record_write
+from pyarch.generators.common.commands import uv_add
 from pyarch.generators.common.compose_edit import insert_service_volume
 from pyarch.generators.common.filesystem import (
     append_text_once,
@@ -155,7 +156,7 @@ def create_auth_integration(
 
 
 def install_auth_dependencies(project_dir: Path) -> None:
-    run_command("uv", "add", *AUTH_RUNTIME_DEPENDENCIES, cwd=project_dir)
+    uv_add(project_dir, *AUTH_RUNTIME_DEPENDENCIES)
 
 
 def create_auth_key_pair(certs_dir: Path) -> tuple[Path, Path]:
@@ -169,6 +170,7 @@ def create_auth_key_pair(certs_dir: Path) -> tuple[Path, Path]:
     )
     public_key = private_key.public_key()
 
+    record_write(private_path)
     private_path.write_bytes(
         private_key.private_bytes(
             encoding=serialization.Encoding.PEM,
@@ -176,6 +178,7 @@ def create_auth_key_pair(certs_dir: Path) -> tuple[Path, Path]:
             encryption_algorithm=serialization.NoEncryption(),
         )
     )
+    record_write(public_path)
     public_path.write_bytes(
         public_key.public_bytes(
             encoding=serialization.Encoding.PEM,
@@ -232,41 +235,6 @@ def register_auth_compose(compose_file: Path, *, api_service: str) -> Path:
     return compose_file
 
 
-def auth_tracked_files(
-    project_dir: Path,
-    manifest: ProjectManifest,
-) -> tuple[Path, ...]:
-    """Files the auth integration creates or edits (snapshotted for rollback)."""
-
-    layout = get_layout(manifest.project.architecture, project_dir, manifest.paths)
-    certs_path = project_dir / "certs"
-    return (
-        auth_package_path(layout) / "__init__.py",
-        *(path for _, path in auth_targets(layout)),
-        layout.app_path / "core" / "config.py",
-        certs_path / "private.pem",
-        certs_path / "public.pem",
-        layout.models_registry,
-        layout.router_registry,
-        project_dir / ".env.example",
-        project_dir / ".env",
-        project_dir / ".gitignore",
-        project_dir / "docker-compose.yml",
-        project_dir / "pyproject.toml",
-        project_dir / "uv.lock",
-    )
-
-
-def auth_tracked_dirs(
-    project_dir: Path,
-    manifest: ProjectManifest,
-) -> tuple[Path, ...]:
-    """Directories auth owns and rollback removes when it created them."""
-
-    layout = get_layout(manifest.project.architecture, project_dir, manifest.paths)
-    return (auth_package_path(layout), project_dir / "certs")
-
-
 def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, ...]:
     for module_name in manifest.state.modules:
         if pluralize_identifier(module_name) in AUTH_TABLE_NAMES:
@@ -289,8 +257,6 @@ def _generate_auth(project_dir: Path, manifest: ProjectManifest) -> tuple[Path, 
 
 AUTH_SPEC = IntegrationSpec(
     name=AUTH_INTEGRATION_NAME,
-    tracked_files=auth_tracked_files,
-    tracked_dirs=auth_tracked_dirs,
     generate=_generate_auth,
     summary="JWT register/login/refresh, users table",
 )

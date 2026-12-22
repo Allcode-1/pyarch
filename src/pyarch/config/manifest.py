@@ -18,6 +18,7 @@ from pyarch.config.models import (
     ProjectState,
 )
 from pyarch.errors import PyArchError
+from pyarch.generators.common.changes import record_write
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 
 MANIFEST_NAME = "pyarch.toml"
@@ -191,6 +192,8 @@ def save_manifest(project_dir: Path, manifest: ProjectManifest) -> Path:
         },
     )
 
+    record_write(manifest_path)
+    record_write(temporary_path)
     temporary_path.write_text(dumps(doc), encoding="utf-8")
     temporary_path.replace(manifest_path)
     manifest.schema_version = SCHEMA_VERSION

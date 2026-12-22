@@ -5,6 +5,7 @@ import pytest
 
 from pyarch.config.models import DatabaseAccess, ProjectPaths
 from pyarch.errors import PyArchError
+from pyarch.generators.common import commands as command_runner
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import redis
 
@@ -51,7 +52,7 @@ def make_project(
 def commands(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        redis, "run_command", lambda *command, cwd=None: calls.append(command)
+        command_runner, "run_command", lambda *command, cwd=None: calls.append(command)
     )
     return calls
 

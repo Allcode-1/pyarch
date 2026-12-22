@@ -10,9 +10,9 @@ from pyarch.config.models import (
     ProjectPaths,
 )
 from pyarch.errors import PyArchError
+from pyarch.generators.common import commands as command_runner
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import auth
-from pyarch.generators.integration.registry import get_integration
 from pyarch.generators.layouts import LayeredLayout, ModularLayout, get_layout
 from pyarch.services.create_module import create_module
 from pyarch.services.enable_cache import enable_cache
@@ -227,11 +227,40 @@ def test_failed_modular_generation_rolls_back_module_package(
     assert "tasks" not in models_text
 
 
+def test_modular_generation_failing_after_registry_edit_restores_everything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_project(tmp_path, Architecture.MODULAR)
+    before = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        if path.is_file()
+        else None
+        for path in sorted(tmp_path.rglob("*"))
+    }
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("router registration failed")
+
+    monkeypatch.setattr("pyarch.generators.module.generate.register_router", fail)
+
+    with pytest.raises(RuntimeError, match="router registration failed"):
+        create_module("tasks", start=tmp_path)
+
+    after = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        if path.is_file()
+        else None
+        for path in sorted(tmp_path.rglob("*"))
+    }
+    assert after == before
+    assert not (tmp_path / "backend" / "tasks").exists()
+
+
 def test_auth_integration_in_modular_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make_project(tmp_path, Architecture.MODULAR)
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
     manifest = load_manifest(tmp_path)
 
     created = auth.create_auth_integration(
@@ -252,18 +281,6 @@ def test_auth_integration_in_modular_project(
     router_text = (tmp_path / "backend" / "router.py").read_text(encoding="utf-8")
     assert "from backend.auth.routes import router as auth_router" in router_text
     assert "v1_router.include_router(auth_router)" in router_text
-
-
-def test_auth_tracked_files_follow_the_architecture(tmp_path: Path) -> None:
-    make_project(tmp_path, Architecture.MODULAR)
-    manifest = load_manifest(tmp_path)
-
-    tracked = get_integration("auth").tracked_files(tmp_path, manifest)
-
-    assert tmp_path / "backend" / "auth" / "user.py" in tracked
-    assert tmp_path / "backend" / "models.py" in tracked
-    assert tmp_path / "backend" / "router.py" in tracked
-    assert tmp_path / "backend" / "models" / "user.py" not in tracked
 
 
 def test_enable_cache_in_modular_project_matches_cached_generation(

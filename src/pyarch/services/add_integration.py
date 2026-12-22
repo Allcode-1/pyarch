@@ -1,13 +1,8 @@
 from pathlib import Path
 
-from pyarch.config.manifest import (
-    MANIFEST_NAME,
-    find_project_root,
-    load_manifest,
-    save_manifest,
-)
+from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
 from pyarch.errors import PyArchError
-from pyarch.generators.common.filesystem import rollback_file_changes
+from pyarch.generators.common.changes import project_changes
 from pyarch.generators.integration.registry import get_integration
 
 
@@ -27,13 +22,7 @@ def add_integration(
 
     spec = get_integration(normalized_name)
 
-    with rollback_file_changes(
-        (
-            *spec.tracked_files(project_root, manifest),
-            project_root / MANIFEST_NAME,
-        ),
-        spec.tracked_dirs(project_root, manifest),
-    ):
+    with project_changes():
         created_files = spec.generate(project_root, manifest)
         manifest.state.integrations.append(normalized_name)
         save_manifest(project_root, manifest)

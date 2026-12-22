@@ -1,14 +1,10 @@
 from pathlib import Path
 
-from pyarch.config.manifest import (
-    MANIFEST_NAME,
-    find_project_root,
-    load_manifest,
-    save_manifest,
-)
+from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
 from pyarch.config.models import DatabaseAccess
 from pyarch.errors import PyArchError
-from pyarch.generators.common.filesystem import read_utf8, rollback_file_changes
+from pyarch.generators.common.changes import project_changes
+from pyarch.generators.common.filesystem import read_utf8, write_text_file
 from pyarch.generators.common.naming import normalize_module_name
 from pyarch.generators.integration.redis import REDIS_INTEGRATION_NAME
 from pyarch.generators.layouts import Layout, get_layout
@@ -45,37 +41,14 @@ def enable_cache(
     targets = _cache_targets(layout, normalized_name)
     current = {path: _read_normalized(path) for path in targets.values()}
 
-    router = targets["router"]
-    variants = {
-        protected: _render_uncached(
-            layout,
-            normalized_name,
-            access=access,
-            protected=protected,
-        )
-        for protected in (False, True)
-    }
-    matched = next(
-        (
-            protected
-            for protected, variant in variants.items()
-            if variant[router] == current[router]
-        ),
-        None,
+    protected = normalized_name in manifest.state.protected_modules
+    expected = _render_uncached(
+        layout,
+        normalized_name,
+        access=access,
+        protected=protected,
     )
-    if matched is None:
-        # The router file matches neither template variant: it was edited.
-        modified = [router] + [
-            path
-            for path in targets.values()
-            if path != router
-            and all(variant[path] != current[path] for variant in variants.values())
-        ]
-        protected_flag = False
-    else:
-        variant = variants[matched]
-        modified = [path for path in targets.values() if variant[path] != current[path]]
-        protected_flag = matched
+    modified = [path for path in targets.values() if expected[path] != current[path]]
 
     if modified:
         changed = ", ".join(
@@ -92,14 +65,14 @@ def enable_cache(
         layout,
         normalized_name,
         access=access,
-        protected=protected_flag,
+        protected=protected,
         cached=True,
     )
     changed_files = tuple(targets.values())
 
-    with rollback_file_changes((*changed_files, project_root / MANIFEST_NAME)):
+    with project_changes():
         for file_path in changed_files:
-            file_path.write_text(cached[file_path], encoding="utf-8")
+            write_text_file(file_path, cached[file_path])
         manifest.state.cached_modules.append(normalized_name)
         save_manifest(project_root, manifest)
 

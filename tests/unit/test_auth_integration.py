@@ -11,11 +11,13 @@ from pyarch.config.models import (
     ProjectPaths,
 )
 from pyarch.errors import PyArchError
+from pyarch.generators.common import commands as command_runner
 from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
 from pyarch.generators.common.renderer import render_template
 from pyarch.generators.integration import auth
 from pyarch.generators.integration.auth import AUTH_SPEC
 from pyarch.generators.layouts import get_layout
+from pyarch.services.add_integration import add_integration
 
 LEGACY_CORE_CONFIG = """from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -61,7 +63,7 @@ def test_auth_integration_registers_into_core_config_without_markers(
 
     commands: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        auth,
+        command_runner,
         "run_command",
         lambda *command, cwd=None: commands.append(command),
     )
@@ -104,7 +106,7 @@ def test_auth_integration_rejects_missing_core_config(
     def fail_on_command(*command: str, cwd: Path | None = None) -> None:
         raise AssertionError(f"Unexpected command: {command}")
 
-    monkeypatch.setattr(auth, "run_command", fail_on_command)
+    monkeypatch.setattr(command_runner, "run_command", fail_on_command)
 
     with pytest.raises(PyArchError, match="core"):
         auth.create_auth_integration(
@@ -137,6 +139,44 @@ def build_skeleton(project_dir: Path, paths: ProjectPaths) -> None:
     project_dir.joinpath(".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
 
 
+def snapshot_tree(root: Path) -> dict[str, bytes | None]:
+    """Every file (bytes) and directory (None) below ``root``."""
+
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def test_add_integration_rolls_back_every_write_of_the_real_auth_integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ProjectPaths(application="backend", tests="checks")
+    build_skeleton(tmp_path, paths)
+    create_manifest(
+        tmp_path, "demo", DatabaseEngine.SQLITE, paths=paths, access=DatabaseAccess.SYNC
+    )
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text(".env\n", encoding="utf-8")
+    before = snapshot_tree(tmp_path)
+
+    def fake_uv_add(*command: str, cwd: Path | None = None) -> None:
+        assert cwd is not None
+        (cwd / "pyproject.toml").write_text("[project]\n# added\n", encoding="utf-8")
+        (cwd / "uv.lock").write_text("lock", encoding="utf-8")
+
+    def fail_last_step(*_args: object, **_kwargs: object) -> Path:
+        raise RuntimeError("gitignore failed")
+
+    monkeypatch.setattr(command_runner, "run_command", fake_uv_add)
+    monkeypatch.setattr(auth, "ensure_gitignore_entries", fail_last_step)
+
+    with pytest.raises(RuntimeError, match="gitignore failed"):
+        add_integration("auth", start=tmp_path)
+
+    assert snapshot_tree(tmp_path) == before
+
+
 def test_auth_integration_uses_custom_project_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,7 +185,7 @@ def test_auth_integration_uses_custom_project_paths(
 
     commands: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        auth,
+        command_runner,
         "run_command",
         lambda *command, cwd=None: commands.append(command),
     )
@@ -199,7 +239,7 @@ def test_auth_integration_async_generates_async_session_code(
 ) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     build_skeleton(tmp_path, paths)
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
         get_layout(Architecture.LAYERED, tmp_path, paths),
@@ -239,7 +279,7 @@ def test_auth_integration_sync_generates_admin_seed(
 ) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     build_skeleton(tmp_path, paths)
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
         get_layout(Architecture.LAYERED, tmp_path, paths),
@@ -270,7 +310,7 @@ def test_auth_integration_async_generates_async_admin_seed(
 ) -> None:
     paths = ProjectPaths(application="backend", tests="checks")
     build_skeleton(tmp_path, paths)
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
 
     auth.create_auth_integration(
         get_layout(Architecture.LAYERED, tmp_path, paths),
@@ -331,13 +371,12 @@ def test_auth_spec_generate_mounts_certs_into_api_service_once(
         render_template("project/base/docker-compose.postgres.yml.j2", access="sync"),
         encoding="utf-8",
     )
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
     manifest = load_manifest(project_dir)
 
     created = AUTH_SPEC.generate(project_dir, manifest)
 
     assert compose_file in created
-    assert compose_file in AUTH_SPEC.tracked_files(project_dir, manifest)
     text = compose_file.read_text(encoding="utf-8")
     api_section = text.split("\n  api:\n")[1]
     assert api_section.count("      - ./certs:/app/certs:ro\n") == 1
@@ -360,7 +399,7 @@ def test_auth_spec_generate_leaves_projects_without_compose_untouched(
         paths=DEFAULT_PROJECT_PATHS,
         access=DatabaseAccess.SYNC,
     )
-    monkeypatch.setattr(auth, "run_command", lambda *command, cwd=None: None)
+    monkeypatch.setattr(command_runner, "run_command", lambda *command, cwd=None: None)
 
     AUTH_SPEC.generate(project_dir, load_manifest(project_dir))
 

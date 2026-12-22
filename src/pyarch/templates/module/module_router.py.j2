@@ -16,6 +16,12 @@ from sqlalchemy.orm import Session
     "from " ~ imports.schema ~ " import (\n    " ~ model_name ~ "Create,\n    " ~ model_name ~ "Page,\n    " ~ model_name ~ "Read,\n    " ~ model_name ~ "Update,\n)",
     "from " ~ imports.service ~ " import " ~ model_name ~ "Service",
 ] %}
+{% if protected %}
+{% set first_party = first_party + [
+    "from " ~ app_package ~ ".auth.dependencies import get_current_active_user",
+    "from " ~ user_model_import ~ " import User",
+] %}
+{% endif %}
 {% if cached %}
 {% set first_party = first_party + ["from " ~ app_package ~ ".infra.redis.cache import Cache, get_cache"] %}
 {% endif %}
@@ -26,6 +32,9 @@ from sqlalchemy.orm import Session
 
 router = APIRouter()
 DbSession = Annotated[{{ "AsyncSession" if is_async else "Session" }}, Depends(get_db)]
+{% if protected %}
+CurrentUser = Annotated[User, Depends(get_current_active_user)]
+{% endif %}
 PaginationDep = Annotated[Pagination, Depends(get_pagination)]
 {% if cached %}
 CacheDep = Annotated[Cache, Depends(get_cache)]
@@ -39,6 +48,9 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 )
 {{ def_ }} add_{{ module_name }}_router(
     payload: {{ model_name }}Create,
+{% if protected %}
+    user: CurrentUser,
+{% endif %}
     db: DbSession,
 {% if cached %}
     cache: CacheDep,
@@ -49,6 +61,9 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 
 @router.get("", response_model={{ model_name }}Page)
 {{ def_ }} list_{{ resource_name }}_router(
+{% if protected %}
+    user: CurrentUser,
+{% endif %}
     db: DbSession,
     pagination: PaginationDep,
 {% if cached %}
@@ -59,11 +74,16 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 
 
 @router.get("/{{ '{' }}{{ module_name }}_id{{ '}' }}", response_model={{ model_name }}Read)
-{% if cached %}
+{% if cached or protected %}
 {{ def_ }} get_{{ module_name }}_router(
     {{ module_name }}_id: int,
+{% if protected %}
+    user: CurrentUser,
+{% endif %}
     db: DbSession,
+{% if cached %}
     cache: CacheDep,
+{% endif %}
 ):
 {% else %}
 {{ def_ }} get_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):
@@ -75,6 +95,9 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
 {{ def_ }} update_{{ module_name }}_router(
     {{ module_name }}_id: int,
     payload: {{ model_name }}Update,
+{% if protected %}
+    user: CurrentUser,
+{% endif %}
     db: DbSession,
 {% if cached %}
     cache: CacheDep,
@@ -87,11 +110,16 @@ CacheDep = Annotated[Cache, Depends(get_cache)]
     "/{{ '{' }}{{ module_name }}_id{{ '}' }}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-{% if cached %}
+{% if cached or protected %}
 {{ def_ }} delete_{{ module_name }}_router(
     {{ module_name }}_id: int,
+{% if protected %}
+    user: CurrentUser,
+{% endif %}
     db: DbSession,
+{% if cached %}
     cache: CacheDep,
+{% endif %}
 ):
 {% else %}
 {{ def_ }} delete_{{ module_name }}_router({{ module_name }}_id: int, db: DbSession):

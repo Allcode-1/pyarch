@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pyarch.generators.common.filesystem import read_utf8
+from pyarch.generators.common.filesystem import read_utf8, write_text_file
 
 BASE_GITIGNORE_ENTRIES = (
     ".env",
@@ -55,7 +55,7 @@ def ensure_gitignore_entries(
             updated_lines.append("")
         updated_lines.extend((marker, *missing_entries))
 
-    gitignore_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+    write_text_file(gitignore_path, "\n".join(updated_lines) + "\n")
     return gitignore_path
 
 

@@ -34,6 +34,7 @@ def render_context(
     layout = get_layout(architecture, Path("project"), PATHS)
     return {
         "app_package": "backend",
+        "protected": False,
         "tests_dir": "checks",
         "migrations_dir": "db/migrations",
         "project_name": "demo",
@@ -80,9 +81,7 @@ ALL_TEMPLATES = all_templates("*.j2")
 CACHED_MODULE_TEMPLATES = (
     "module/module_service.py.j2",
     "module/module_router.py.j2",
-    "module/module_router_protected.py.j2",
     "module/module_test.py.j2",
-    "module/module_test_protected.py.j2",
 )
 # Python templates whose first-party imports must follow ruff isort order.
 SORTED_IMPORT_TEMPLATES = (
@@ -110,7 +109,8 @@ def test_template_lists_cover_every_template_directory() -> None:
         "redis",
     }
     assert "app/models_registry.py.j2" in PYTHON_TEMPLATES
-    assert "module/module_test_protected.py.j2" in PYTHON_TEMPLATES
+    assert "module/module_test.py.j2" in PYTHON_TEMPLATES
+    assert not any("_protected" in name for name in ALL_TEMPLATES)
     assert "auth/user_model.py.j2" in PYTHON_TEMPLATES
     assert "redis/cache.py.j2" in PYTHON_TEMPLATES
 
@@ -118,10 +118,19 @@ def test_template_lists_cover_every_template_directory() -> None:
 @ARCHITECTURES
 @pytest.mark.parametrize("access", list(DatabaseAccess))
 @pytest.mark.parametrize("cached", (False, True))
+@pytest.mark.parametrize("protected", (False, True))
 def test_python_templates_render_to_valid_python(
-    architecture: Architecture, access: DatabaseAccess, cached: bool
+    architecture: Architecture,
+    access: DatabaseAccess,
+    cached: bool,
+    protected: bool,
 ) -> None:
-    context = {**render_context(architecture), "access": access.value, "cached": cached}
+    context = {
+        **render_context(architecture),
+        "access": access.value,
+        "cached": cached,
+        "protected": protected,
+    }
     for template_name in PYTHON_TEMPLATES:
         source = render_template(template_name, **context)
         compile(source, template_name, "exec")
@@ -131,26 +140,37 @@ def test_python_templates_render_to_valid_python(
 def test_cached_module_templates_render_to_valid_python(
     architecture: Architecture,
 ) -> None:
-    context = {**render_context(architecture), "cached": True}
-    for template_name in CACHED_MODULE_TEMPLATES:
-        source = render_template(template_name, **context)
-        compile(source, template_name, "exec")
-        assert "from backend.infra.redis.cache import" in source
+    for protected in (False, True):
+        context = {
+            **render_context(architecture),
+            "cached": True,
+            "protected": protected,
+        }
+        for template_name in CACHED_MODULE_TEMPLATES:
+            source = render_template(template_name, **context)
+            compile(source, template_name, "exec")
+            assert "from backend.infra.redis.cache import" in source
 
 
 @ARCHITECTURES
 def test_cached_module_templates_are_format_stable(
     architecture: Architecture, tmp_path: Path
 ) -> None:
-    context = {**render_context(architecture), "cached": True}
-    for template_name in CACHED_MODULE_TEMPLATES:
-        source = render_template(template_name, **context)
-        file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
-        file_path.write_text(source, encoding="utf-8")
-        result = ruff("format", "--check", str(file_path))
-        assert result.returncode == 0, (
-            f"{template_name}: {result.stdout}{result.stderr}"
-        )
+    for protected in (False, True):
+        context = {
+            **render_context(architecture),
+            "cached": True,
+            "protected": protected,
+        }
+        for template_name in CACHED_MODULE_TEMPLATES:
+            source = render_template(template_name, **context)
+            file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+            file_path.write_text(source, encoding="utf-8")
+            result = ruff("format", "--check", str(file_path))
+            assert result.returncode == 0, (
+                f"{template_name} (protected={protected}): "
+                f"{result.stdout}{result.stderr}"
+            )
 
 
 @ARCHITECTURES
@@ -163,21 +183,24 @@ def test_module_templates_are_format_stable_in_every_variant(
     )
     for access in ("sync", "async"):
         for cached in (False, True):
-            context = {
-                **render_context(architecture),
-                "access": access,
-                "cached": cached,
-            }
-            for template_name in templates:
-                file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
-                file_path.write_text(
-                    render_template(template_name, **context), encoding="utf-8"
-                )
-                result = ruff("format", "--check", str(file_path))
-                assert result.returncode == 0, (
-                    f"{template_name} ({access}, cached={cached}): "
-                    f"{result.stdout}{result.stderr}"
-                )
+            for protected in (False, True):
+                context = {
+                    **render_context(architecture),
+                    "access": access,
+                    "cached": cached,
+                    "protected": protected,
+                }
+                for template_name in templates:
+                    file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+                    file_path.write_text(
+                        render_template(template_name, **context), encoding="utf-8"
+                    )
+                    result = ruff("format", "--check", str(file_path))
+                    assert result.returncode == 0, (
+                        f"{template_name} ({access}, cached={cached}, "
+                        f"protected={protected}): "
+                        f"{result.stdout}{result.stderr}"
+                    )
 
 
 @ARCHITECTURES
@@ -186,29 +209,32 @@ def test_first_party_imports_follow_isort_order(
 ) -> None:
     for access in ("sync", "async"):
         for cached in (False, True):
-            context = {
-                **render_context(architecture),
-                "access": access,
-                "cached": cached,
-            }
-            for template_name in SORTED_IMPORT_TEMPLATES:
-                file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
-                file_path.write_text(
-                    render_template(template_name, **context), encoding="utf-8"
-                )
-                result = ruff(
-                    "check",
-                    "--isolated",
-                    "--select",
-                    "I",
-                    "--config",
-                    'lint.isort.known-first-party = ["backend", "checks"]',
-                    str(file_path),
-                )
-                assert result.returncode == 0, (
-                    f"{template_name} ({architecture}, {access}, cached={cached}): "
-                    f"{result.stdout}{result.stderr}"
-                )
+            for protected in (False, True):
+                context = {
+                    **render_context(architecture),
+                    "access": access,
+                    "cached": cached,
+                    "protected": protected,
+                }
+                for template_name in SORTED_IMPORT_TEMPLATES:
+                    file_path = tmp_path / Path(template_name).name.removesuffix(".j2")
+                    file_path.write_text(
+                        render_template(template_name, **context), encoding="utf-8"
+                    )
+                    result = ruff(
+                        "check",
+                        "--isolated",
+                        "--select",
+                        "I",
+                        "--config",
+                        'lint.isort.known-first-party = ["backend", "checks"]',
+                        str(file_path),
+                    )
+                    assert result.returncode == 0, (
+                        f"{template_name} ({architecture}, {access}, "
+                        f"cached={cached}, protected={protected}): "
+                        f"{result.stdout}{result.stderr}"
+                    )
 
 
 def test_cached_service_and_routers_use_cache_aside() -> None:
@@ -223,33 +249,23 @@ def test_cached_service_and_routers_use_cache_aside() -> None:
     assert "self.cache.delete(cache_key(CACHE_NAMESPACE, tasks_id))" in service
     assert "self.db.commit()\n        self.cache.delete" in service
 
-    for router_name in (
-        "module/module_router.py.j2",
-        "module/module_router_protected.py.j2",
-    ):
-        router = render_template(router_name, **{**RENDER_CONTEXT, "cached": True})
-        assert "from backend.infra.redis.cache import Cache, get_cache" in router, (
-            router_name
-        )
-        assert "CacheDep = Annotated[Cache, Depends(get_cache)]" in router, router_name
-        assert "TaskService(db, cache)" in router, router_name
+    for protected in (False, True):
+        context = {**RENDER_CONTEXT, "cached": True, "protected": protected}
+        router = render_template("module/module_router.py.j2", **context)
+        assert "from backend.infra.redis.cache import Cache, get_cache" in router
+        assert "CacheDep = Annotated[Cache, Depends(get_cache)]" in router
+        assert "TaskService(db, cache)" in router
 
-    for test_name in (
-        "module/module_test.py.j2",
-        "module/module_test_protected.py.j2",
-    ):
-        test_source = render_template(test_name, **{**RENDER_CONTEXT, "cached": True})
-        assert "def test_tasks_get_is_cached(client, fake_cache):" in test_source, (
-            test_name
-        )
-        assert "cache_key(" in test_source, test_name
+        test_source = render_template("module/module_test.py.j2", **context)
+        assert "def test_tasks_get_is_cached(client, fake_cache):" in test_source
+        assert "cache_key(" in test_source
 
     plain_service = render_template("module/module_service.py.j2", **RENDER_CONTEXT)
     assert "cache" not in plain_service
     plain_test = render_template("module/module_test.py.j2", **RENDER_CONTEXT)
     assert "fake_cache" not in plain_test
     protected_test = render_template(
-        "module/module_test_protected.py.j2", **RENDER_CONTEXT
+        "module/module_test.py.j2", **{**RENDER_CONTEXT, "protected": True}
     )
     assert "fake_cache" not in protected_test
     assert "from backend.infra.redis.cache" not in protected_test

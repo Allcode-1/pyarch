@@ -11,7 +11,11 @@ from pyarch.config.models import (
     ProjectPaths,
 )
 from pyarch.errors import PyArchError
-from pyarch.generators.common.filesystem import DEFAULT_PROJECT_PATHS
+from pyarch.generators.common.filesystem import (
+    DEFAULT_PROJECT_PATHS,
+    create_empty_dir,
+    write_text_file,
+)
 from pyarch.generators.integration import auth, redis, registry
 from pyarch.generators.integration.auth import AUTH_SPEC
 from pyarch.generators.integration.redis import REDIS_SPEC
@@ -37,13 +41,9 @@ def make_project(
 def fake_spec(
     name: str,
     generate: Callable[[Path, ProjectManifest], tuple[Path, ...]] | None = None,
-    tracked_files: tuple[Path, ...] = (),
-    tracked_dirs: tuple[Path, ...] = (),
 ) -> IntegrationSpec:
     return IntegrationSpec(
         name=name,
-        tracked_files=lambda _project, _manifest: tracked_files,
-        tracked_dirs=lambda _project, _manifest: tracked_dirs,
         generate=generate if generate is not None else lambda _project, _manifest: (),
     )
 
@@ -134,21 +134,12 @@ def test_add_integration_rolls_back_when_generate_fails(
     created_dir = project_root / "app" / "brand-new"
 
     def generate(_project: Path, _manifest: ProjectManifest) -> tuple[Path, ...]:
-        tracked_file.write_text("after", encoding="utf-8")
-        new_file.write_text("new", encoding="utf-8")
-        created_dir.mkdir(parents=True)
+        write_text_file(tracked_file, "after")
+        write_text_file(new_file, "new")
+        create_empty_dir(created_dir)
         raise RuntimeError("generation failed")
 
-    monkeypatch.setitem(
-        registry.INTEGRATIONS,
-        "fake",
-        fake_spec(
-            "fake",
-            generate,
-            tracked_files=(tracked_file, new_file),
-            tracked_dirs=(created_dir,),
-        ),
-    )
+    monkeypatch.setitem(registry.INTEGRATIONS, "fake", fake_spec("fake", generate))
 
     with pytest.raises(RuntimeError, match="generation failed"):
         add_integration("fake", start=project_root)
@@ -157,23 +148,6 @@ def test_add_integration_rolls_back_when_generate_fails(
     assert not new_file.exists()
     assert not created_dir.exists()
     assert load_manifest(project_root).state.integrations == []
-
-
-def test_auth_spec_tracks_manifest_paths(tmp_path: Path) -> None:
-    paths = ProjectPaths(application="backend", tests="checks")
-    project_root, manifest = make_project(tmp_path, paths=paths)
-
-    assert AUTH_SPEC.name == "auth"
-    files = AUTH_SPEC.tracked_files(project_root, manifest)
-    assert project_root / "backend" / "auth" / "config.py" in files
-    assert project_root / "backend" / "auth" / "seed_admin.py" in files
-    assert project_root / "backend" / "core" / "config.py" in files
-    assert project_root / "checks" / "test_auth.py" in files
-    assert project_root / "certs" / "private.pem" in files
-    assert AUTH_SPEC.tracked_dirs(project_root, manifest) == (
-        project_root / "backend" / "auth",
-        project_root / "certs",
-    )
 
 
 @pytest.mark.parametrize("access", [DatabaseAccess.SYNC, DatabaseAccess.ASYNC])

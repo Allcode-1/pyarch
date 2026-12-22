@@ -2,7 +2,7 @@ from pathlib import Path
 
 from pyarch.config.models import DatabaseAccess
 from pyarch.errors import PyArchError
-from pyarch.generators.common.filesystem import create_module_path
+from pyarch.generators.common.filesystem import create_module_path, write_text_file
 from pyarch.generators.common.naming import (
     dasherize,
     normalize_module_name,
@@ -29,11 +29,6 @@ MODULE_TEMPLATES = {
     "service": "module/module_service.py.j2",
     "router": "module/module_router.py.j2",
     "test": "module/module_test.py.j2",
-}
-PROTECTED_MODULE_TEMPLATES = {
-    **MODULE_TEMPLATES,
-    "router": "module/module_router_protected.py.j2",
-    "test": "module/module_test_protected.py.j2",
 }
 
 
@@ -67,8 +62,7 @@ def create_module_files(
     for package_dir in layout.module_packages(module_name):
         created_files.append(create_module_path(package_dir) / "__init__.py")
     for output_path, content in rendered_files.items():
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(content, encoding="utf-8")
+        write_text_file(output_path, content)
         created_files.append(output_path)
 
     register_model(
@@ -102,6 +96,7 @@ def render_module_files(
         "url_segment": url_segment(module_name),
         "table_name": resource_name,
         "id_type": "int",
+        "protected": protected,
         "cached": cached,
         "access": DatabaseAccess(access).value,
         "imports": layout.module_imports(module_name),
@@ -109,9 +104,8 @@ def render_module_files(
         "user_model_import": layout.user_model_import,
     }
 
-    templates = PROTECTED_MODULE_TEMPLATES if protected else MODULE_TEMPLATES
     return {
-        output_path: render_template(templates[role], **context)
+        output_path: render_template(MODULE_TEMPLATES[role], **context)
         for role, output_path in layout.module_files(module_name).by_role().items()
     }
 

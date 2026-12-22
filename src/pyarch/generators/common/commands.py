@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from pyarch.generators.common.changes import record_write
+
 _recorded_commands: ContextVar[list[tuple[str, ...]] | None] = ContextVar(
     "recorded_commands", default=None
 )
@@ -39,6 +41,15 @@ def run_command(*command: str, cwd: Path | None = None) -> None:
     if output_tail:
         error.add_note("\n".join(output_tail))
     raise error
+
+
+def uv_add(project_dir: Path, *packages: str, dev: bool = False) -> None:
+    """``uv add`` packages to the project; its dependency files join the journal."""
+
+    record_write(project_dir / "pyproject.toml")
+    record_write(project_dir / "uv.lock")
+    flags = ("--dev",) if dev else ()
+    run_command("uv", "add", *flags, *packages, cwd=project_dir)
 
 
 @contextmanager

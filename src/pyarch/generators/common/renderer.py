@@ -2,6 +2,8 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from pyarch.generators.common.filesystem import write_text_file
+
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 
 environment = Environment(
@@ -26,6 +28,4 @@ def create_file_from_template(
 ) -> Path:
     content = render_template(template_name, **context)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(content, encoding="utf-8")
-    return output_path
+    return write_text_file(output_path, content)

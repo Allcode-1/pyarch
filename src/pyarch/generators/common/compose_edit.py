@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from pyarch.errors import PyArchError
+from pyarch.generators.common.changes import record_write
 from pyarch.generators.common.filesystem import read_utf8
 
 COMPOSE_SERVICES_MARKER = "# pyarch:compose-services"
@@ -276,6 +277,7 @@ def _read_lines(path: Path) -> tuple[list[str], str]:
 
 
 def _write_lines(path: Path, lines: Sequence[str], newline: str) -> None:
+    record_write(path)
     path.write_bytes((newline.join(lines) + newline).encode("utf-8"))
 
 

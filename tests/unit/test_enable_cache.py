@@ -150,6 +150,26 @@ def test_enable_cache_rejects_modified_module(tmp_path: Path) -> None:
     assert load_manifest(project).state.cached_modules == []
 
 
+def test_enable_cache_rolls_back_every_rewritten_file_without_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "live"
+    make_project(project, ("redis",))
+    create_module("tasks", start=project)
+    before = snapshot(project)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("manifest write failed")
+
+    monkeypatch.setattr("pyarch.services.enable_cache.save_manifest", fail)
+
+    with pytest.raises(RuntimeError, match="manifest write failed"):
+        enable_cache("tasks", start=project)
+
+    assert snapshot(project) == before
+    assert load_manifest(project).state.cached_modules == []
+
+
 def test_enable_cache_requires_existing_module(tmp_path: Path) -> None:
     project = tmp_path / "live"
     make_project(project, ("redis",))

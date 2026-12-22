@@ -18,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Rollback of `generate module`, `add integration` and `add cache` follows the
+  files a command actually wrote instead of a fixed list, so any file a
+  generator touches is restored on failure.
 - `pyarch info` prints a compact summary instead of a table: name,
   architecture, database and access on one line, the folders, then each module
   with its `protected` / `cached` flags and each integration with its summary.

@@ -1,14 +1,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from pyarch.config.manifest import (
-    MANIFEST_NAME,
-    find_project_root,
-    load_manifest,
-    save_manifest,
-)
+from pyarch.config.manifest import find_project_root, load_manifest, save_manifest
 from pyarch.errors import PyArchError
-from pyarch.generators.common.filesystem import rollback_file_changes
+from pyarch.generators.common.changes import project_changes
 from pyarch.generators.common.naming import (
     normalize_module_name,
     pluralize_identifier,
@@ -67,17 +62,7 @@ def create_module(
         auth_enabled=AUTH_INTEGRATION_NAME in manifest.state.integrations,
     )
 
-    module_files = layout.module_files(normalized_name)
-    module_packages = layout.module_packages(normalized_name)
-    tracked_files = (
-        *module_files.by_role().values(),
-        *(package / "__init__.py" for package in module_packages),
-        layout.models_registry,
-        layout.router_registry,
-        project_root / MANIFEST_NAME,
-    )
-
-    with rollback_file_changes(tracked_files, module_packages):
+    with project_changes():
         created_files = create_module_files(
             layout,
             normalized_name,
